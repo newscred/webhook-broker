@@ -14,6 +14,7 @@ RUN make deps
 
 ADD main.go .
 ADD dispatchpause.go .
+ADD consumerpurge.go .
 
 RUN make build
 EXPOSE 61500-63000

@@ -13,6 +13,7 @@ This contains all the release of the project from oldest to newest.
   - Pull consumers see an empty `queued-jobs` list with `X-Broker-Dispatch-Paused: true` and get 409 for hand-out transitions while paused
   - New metrics: `dispatch_paused`, `parked_job_count`, `parked_jobs_total`, `drained_jobs_total`, `handoff_requests_total`, `handoff_failures_total`
 - Prune never removes messages that still have parked jobs
+- `POST /channel/{channelId}/consumer/{consumerId}/purge` deletes all of a dispatch-paused consumer's jobs (`job` and `job_parking`, in committed batches of 5000) so it can then be deleted; returns `{"deletedCount": N}` ([runbook](docs/runbooks/dispatch-pause.md#remove-a-consumer-that-still-has-jobs))
 
 ### Configuration Changes
 
@@ -27,6 +28,7 @@ This contains all the release of the project from oldest to newest.
 ### Bug Fixes
 
 - SQLite duplicate-key errors from `go-sqlite3` are now recognised, so lock conflicts map to `ErrAlreadyLocked`
+- `DELETE /channel/{channelId}/consumer/{consumerId}` returns `409 Conflict` instead of `500` when jobs still reference the consumer
 
 ## Release `0.2.3`
 - Add index to optimize queries filtering by (createdAt, id) on the message table.

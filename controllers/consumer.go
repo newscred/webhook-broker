@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"database/sql"
+	"errors"
 	"net/http"
 	"net/url"
 
@@ -15,6 +16,10 @@ const (
 	consumersPath          = channelPath + "/consumers"
 	consumerIDPathParamKey = "consumerId"
 	consumerPath           = channelPath + "/consumer/:" + consumerIDPathParamKey
+)
+
+var (
+	errConsumerHasJobs = errors.New("consumer still has jobs; PUT .../dispatch-pause, POST .../purge until deletedCount is 0, then retry the delete")
 )
 
 // ConsumerModel represents the data communicated to HTTP clients
@@ -115,7 +120,9 @@ func (controller *ConsumerController) Delete(w http.ResponseWriter, r *http.Requ
 	case nil:
 		if validRequest := isConditionalUpdateCalled(w, r, consumer); !validRequest {
 			return
-		} else if delErr := controller.ConsumerRepo.Delete(consumer); delErr != nil {
+		} else if delErr := controller.ConsumerRepo.Delete(consumer); errors.Is(delErr, storage.ErrConsumerHasJobs) {
+			writeStatus(w, http.StatusConflict, errConsumerHasJobs)
+		} else if delErr != nil {
 			writeErr(w, delErr)
 		} else {
 			writeStatus(w, http.StatusNoContent, nil)

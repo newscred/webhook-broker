@@ -2,9 +2,19 @@ package storage
 
 import (
 	"database/sql"
+	"errors"
 	"time"
 
 	"github.com/newscred/webhook-broker/storage/data"
+)
+
+var (
+	// ErrConsumerHasJobs is returned when a consumer can not be deleted because jobs (queued, delivered, dead or parked) still reference it
+	ErrConsumerHasJobs     = errors.New("consumer still has jobs; purge them before deleting the consumer")
+	consumerDeleteErrorMap = map[uint16]error{
+		// https://dev.mysql.com/doc/mysql-errors/8.0/en/server-error-reference.html#error_er_row_is_referenced_2
+		1451: ErrConsumerHasJobs,
+	}
 )
 
 const (
@@ -60,9 +70,15 @@ func (consumerRepo *ConsumerDBRepository) insertConsumer(consumer *data.Consumer
 	return consumer, err
 }
 
-// Delete deletes consumer from DB
+// Delete deletes consumer from DB. The job and job_parking tables reference consumer with ON DELETE RESTRICT, so this
+// fails with ErrConsumerHasJobs while any job of the consumer remains; purge them first with
+// DeliveryJobRepository.PurgeJobsForConsumer.
 func (consumerRepo *ConsumerDBRepository) Delete(consumer *data.Consumer) error {
-	return transactionalSingleRowWriteExec(consumerRepo.db, emptyOps, "DELETE from consumer WHERE channelId = ? and consumerId = ?", args2SliceFnWrapper(consumer.GetChannelIDSafely(), consumer.ConsumerID))
+	err := transactionalSingleRowWriteExec(consumerRepo.db, emptyOps, "DELETE from consumer WHERE channelId = ? and consumerId = ?", args2SliceFnWrapper(consumer.GetChannelIDSafely(), consumer.ConsumerID))
+	if err != nil {
+		err = normalizeDBError(err, consumerDeleteErrorMap)
+	}
+	return err
 }
 
 // Get retrieves consumer for specific consumer, error if either consumer or channel does not exist

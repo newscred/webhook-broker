@@ -254,6 +254,7 @@ Pause delivery per consumer or globally while broadcasts keep being accepted. Te
 
 - **`PUT|GET|DELETE /channel/{channelId}/consumer/{consumerId}/dispatch-pause`**: consumer pause (channel + consumer tokens; push and pull consumers).
 - **`PUT|DELETE /dispatch-pause`**, **`GET /dispatch-pauses`**: global pause and listing (`X-Broker-Admin-Token`; all three return 404 without a configured admin token).
+- **`POST /channel/{channelId}/consumer/{consumerId}/purge`**: deletes all of the consumer's jobs from `job` and `job_parking` in committed batches (`DeliveryJobRepository.PurgeJobsForConsumer`) so the consumer can be deleted; requires the consumer's own dispatch pause (409 otherwise) and decrements `dlq_summary` / `dead_job_count` by the DEAD jobs removed. `DELETE` consumer stays a single-row delete and returns 409 (`storage.ErrConsumerHasJobs`) while jobs remain.
 - **`POST /_internal/jobs/enqueue`**: internal hand-off target (admin token, HMAC-signed when gateway auth is on).
 - Pull consumers: `queued-jobs` returns an empty list with `X-Broker-Dispatch-Paused: true` and `QUEUED/DEAD → INFLIGHT` answers 409 while paused.
 

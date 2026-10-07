@@ -81,6 +81,7 @@ func GetHTTPServer(cliConfig *config.CLIConfig) (*HTTPServiceContainer, error) {
 	dlqSummaryRepository := newDLQSummaryRepository(dataAccessor)
 	dlqStatusController := controllers.NewDLQStatusController(dlqSummaryRepository)
 	dlqPurgeController := controllers.NewDLQPurgeController(channelRepository, consumerRepository, deliveryJobRepository, dlqSummaryRepository, configConfig, metricsContainer)
+	consumerPurgeController := controllers.NewConsumerPurgeController(channelRepository, consumerRepository, dispatchPauseRepository, deliveryJobRepository, dlqSummaryRepository, metricsContainer)
 	deadJobDeleteController := controllers.NewDeadJobDeleteController(channelRepository, consumerRepository, deliveryJobRepository, dlqSummaryRepository, configConfig, metricsContainer)
 	internalJobEnqueueController := controllers.NewInternalJobEnqueueController(deliveryJobRepository, messageDispatcher, configConfig)
 	consumerDispatchPauseController := controllers.NewConsumerDispatchPauseController(channelRepository, consumerRepository, dispatchPauseRepository, jobParkingRepository, deliveryJobRepository, pauseRegistry)
@@ -108,6 +109,7 @@ func GetHTTPServer(cliConfig *config.CLIConfig) (*HTTPServiceContainer, error) {
 		ScheduledMessagesController:     scheduledMessagesController,
 		DLQStatusController:             dlqStatusController,
 		DLQPurgeController:              dlqPurgeController,
+		ConsumerPurgeController:         consumerPurgeController,
 		DeadJobDeleteController:         deadJobDeleteController,
 		InternalJobEnqueueController:    internalJobEnqueueController,
 		ConsumerDispatchPauseController: consumerDispatchPauseController,

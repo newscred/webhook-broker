@@ -22,6 +22,8 @@ docker compose -f docker-compose.integration-test.yaml build
 docker compose -f docker-compose.integration-test.yaml run --rm --name tester -e ITEST_ONLY=dispatch-pause tester
 ```
 
+`-e ITEST_ONLY=consumer-purge` runs only the consumer removal scenario (pause, purge, delete) in `consumerpurge.go` (exit codes 150-159).
+
 `--name tester` is required: `docker compose run` does not register the `tester` network alias the brokers use for consumer callbacks. The scenarios live in `dispatchpause.go` (exit codes 110-149). In the local single-node approach below they also run; the cross-node distribution check is skipped when `BROKER2_BASE_URL` is unreachable.
 
 ### Local Bash Approach (when Docker networking fails)

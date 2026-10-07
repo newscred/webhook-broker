@@ -491,9 +491,13 @@ func main() {
 	}()
 	testBasicObjectCreation(portString)
 	resetHandlers()
-	if os.Getenv("ITEST_ONLY") == "dispatch-pause" {
+	switch os.Getenv("ITEST_ONLY") {
+	case "dispatch-pause":
 		// Run only the dispatch pause scenarios (they need the producer created above)
 		testDispatchPause()
+		return
+	case "consumer-purge":
+		testConsumerPurge()
 		return
 	}
 	testConsumerTypeCreation(portString)
@@ -511,6 +515,8 @@ func main() {
 	testDLQDeletePurge()
 	resetHandlers()
 	testDispatchPause()
+	resetHandlers()
+	testConsumerPurge()
 	resetHandlers()
 	testHMACAuth()
 }

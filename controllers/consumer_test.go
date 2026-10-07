@@ -310,6 +310,21 @@ func TestConsumerDelete(t *testing.T) {
 		mockConsumerRepo.AssertExpectations(t)
 
 	})
+	t.Run("DeleteWithJobsIsConflict", func(t *testing.T) {
+		t.Parallel()
+		mockConsumerRepo := new(storagemocks.ConsumerRepository)
+		mockConsumerRepo.On("Get", mock.Anything, mock.Anything).Return(deleteFailedConsumer, nil)
+		mockConsumerRepo.On("Delete", mock.Anything).Return(storage.ErrConsumerHasJobs)
+		getController := getNewConsumerController(mockConsumerRepo)
+		testRouter := createTestRouter(getController)
+		req, _ := http.NewRequest("DELETE", "/channel/"+consumerTestChannel.ChannelID+"/consumer/"+time.Now().String(), nil)
+		req.Header.Add(headerUnmodifiedSince, deleteFailedConsumer.GetLastUpdatedHTTPTimeString())
+		rr := httptest.NewRecorder()
+		testRouter.ServeHTTP(rr, req)
+		assert.Equal(t, http.StatusConflict, rr.Code)
+		assert.Contains(t, rr.Body.String(), "/purge")
+		mockConsumerRepo.AssertExpectations(t)
+	})
 }
 
 func TestConsumerPut(t *testing.T) {
