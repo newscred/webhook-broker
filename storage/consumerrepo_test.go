@@ -203,6 +203,52 @@ func TestConsumerDelete(t *testing.T) {
 		assert.Nil(t, err)
 
 	})
+	t.Run("DeleteConsumerWithJobsIsRefused", func(t *testing.T) {
+		t.Parallel()
+		repo := getConsumerRepo()
+		djRepo := getDeliverJobRepository()
+		msgRepo := getMessageRepository()
+		consumerID := successfulDeleteTestConsumerID + "-with-jobs"
+		sampleConsumer, err := data.NewConsumer(channel1, consumerID, successfulGetTestToken, callbackURL, data.PullConsumerStr)
+		assert.Nil(t, err)
+		resultConsumer, err := repo.Store(sampleConsumer)
+		assert.Nil(t, err)
+		t.Cleanup(func() { purgeAndDeleteConsumer(t, resultConsumer) })
+		msg := getMessageForJob()
+		assert.Nil(t, msgRepo.Create(msg))
+		job, _ := data.NewDeliveryJob(msg, resultConsumer)
+		assert.Nil(t, djRepo.DispatchMessage(msg, job))
+
+		err = repo.Delete(resultConsumer)
+		assert.ErrorIs(t, err, ErrConsumerHasJobs)
+
+		_, err = repo.Get(channel1.ChannelID, consumerID)
+		assert.Nil(t, err)
+		_, err = djRepo.GetByID(job.ID.String())
+		assert.Nil(t, err)
+	})
+	t.Run("DeleteConsumerWithParkedJobsIsRefused", func(t *testing.T) {
+		t.Parallel()
+		repo := getConsumerRepo()
+		consumerID := successfulDeleteTestConsumerID + "-with-parked-jobs"
+		sampleConsumer, err := data.NewConsumer(channel1, consumerID, successfulGetTestToken, callbackURL, data.PullConsumerStr)
+		assert.Nil(t, err)
+		resultConsumer, err := repo.Store(sampleConsumer)
+		assert.Nil(t, err)
+		t.Cleanup(func() { purgeAndDeleteConsumer(t, resultConsumer) })
+		pauseConsumerForTest(t, resultConsumer)
+		msg := getMessageForJob()
+		assert.Nil(t, getMessageRepository().Create(msg))
+		parkedJob, _ := data.NewDeliveryJob(msg, resultConsumer)
+		assert.Nil(t, getDeliverJobRepository().DispatchMessageWithParking(msg, nil, []*data.DeliveryJob{parkedJob}))
+
+		err = repo.Delete(resultConsumer)
+		assert.ErrorIs(t, err, ErrConsumerHasJobs)
+
+		_, err = repo.Get(channel1.ChannelID, consumerID)
+		assert.Nil(t, err)
+		assert.Equal(t, 1, parkedCountFor(t, resultConsumer))
+	})
 	t.Run("DeleteMissing", func(t *testing.T) {
 		t.Parallel()
 		repo := getConsumerRepo()

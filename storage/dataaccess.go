@@ -96,6 +96,9 @@ type DeliveryJobRepository interface {
 	RequeueDeadJob(job *data.DeliveryJob) (int64, error)
 	DeleteDeadJobsForConsumer(consumer *data.Consumer, maxRetryCount uint) (int64, error)
 	DeleteDeadJob(job *data.DeliveryJob, maxRetryCount uint) (int64, error)
+	// PurgeJobsForConsumer deletes all of the consumer's jobs from job and job_parking in committed batches; returns the total
+	// deleted and how many of them were DEAD
+	PurgeJobsForConsumer(consumer *data.Consumer) (deletedCount int64, deadCount int64, err error)
 	GetDeadJobCountsSinceCheckpoint(since time.Time) (map[string]int64, error)
 	// GetQueuedJobsByIDs loads the jobs with the given ids that are currently QUEUED; unknown or non-QUEUED ids are skipped
 	GetQueuedJobsByIDs(ids []string) ([]*data.DeliveryJob, error)

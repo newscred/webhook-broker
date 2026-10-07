@@ -32,7 +32,7 @@ var (
 	routerInitializer sync.Once
 	server            *http.Server
 	// ControllerInjector for binding controllers
-	ControllerInjector = wire.NewSet(ConfigureAPI, NewRouter, NewStatusController, NewProducersController, NewProducerController, NewChannelController, NewChannelsController, NewConsumerControllerWithPauseRegistry, NewConsumersController, NewJobsController, NewJobController, NewBroadcastController, NewMessageController, NewMessagesController, NewMessagesStatusController, NewDLQController, NewJobRequeueController, NewJobStatusController, NewScheduledMessageController, NewScheduledMessagesController, NewDLQStatusController, NewDLQPurgeController, NewDeadJobDeleteController, NewInternalJobEnqueueController, NewConsumerDispatchPauseController, NewGlobalDispatchPauseController, NewDispatchPausesController, wire.Struct(new(Controllers), "StatusController", "ProducersController", "ProducerController", "ChannelController", "ConsumerController", "ConsumersController", "JobsController", "JobController", "BroadcastController", "MessageController", "MessagesController", "DLQController", "ChannelsController", "MessagesStatusController", "JobRequeueController", "JobStatusController", "ScheduledMessageController", "ScheduledMessagesController", "DLQStatusController", "DLQPurgeController", "DeadJobDeleteController", "InternalJobEnqueueController", "ConsumerDispatchPauseController", "GlobalDispatchPauseController", "DispatchPausesController", "MetricsHandler"))
+	ControllerInjector = wire.NewSet(ConfigureAPI, NewRouter, NewStatusController, NewProducersController, NewProducerController, NewChannelController, NewChannelsController, NewConsumerControllerWithPauseRegistry, NewConsumersController, NewJobsController, NewJobController, NewBroadcastController, NewMessageController, NewMessagesController, NewMessagesStatusController, NewDLQController, NewJobRequeueController, NewJobStatusController, NewScheduledMessageController, NewScheduledMessagesController, NewDLQStatusController, NewDLQPurgeController, NewConsumerPurgeController, NewDeadJobDeleteController, NewInternalJobEnqueueController, NewConsumerDispatchPauseController, NewGlobalDispatchPauseController, NewDispatchPausesController, wire.Struct(new(Controllers), "StatusController", "ProducersController", "ProducerController", "ChannelController", "ConsumerController", "ConsumersController", "JobsController", "JobController", "BroadcastController", "MessageController", "MessagesController", "DLQController", "ChannelsController", "MessagesStatusController", "JobRequeueController", "JobStatusController", "ScheduledMessageController", "ScheduledMessagesController", "DLQStatusController", "DLQPurgeController", "ConsumerPurgeController", "DeadJobDeleteController", "InternalJobEnqueueController", "ConsumerDispatchPauseController", "GlobalDispatchPauseController", "DispatchPausesController", "MetricsHandler"))
 	// ErrUnsupportedMediaType is returned when client does not provide appropriate `Content-Type` header
 	ErrUnsupportedMediaType = errors.New("Media type not supported")
 	// ErrConditionalFailed is returned when an update's `If-Unmodified-Since` header does not match the resource's last-modified time
@@ -80,6 +80,7 @@ type (
 		ScheduledMessagesController     *ScheduledMessagesController
 		DLQStatusController             *DLQStatusController
 		DLQPurgeController              *DLQPurgeController
+		ConsumerPurgeController         *ConsumerPurgeController
 		DeadJobDeleteController         *DeadJobDeleteController
 		InternalJobEnqueueController    *InternalJobEnqueueController
 		ConsumerDispatchPauseController *ConsumerDispatchPauseController
@@ -233,7 +234,7 @@ func NewRouter(controllers *Controllers) *httprouter.Router {
 		controllers.ConsumerController, controllers.ConsumersController, controllers.JobsController, controllers.JobController, controllers.BroadcastController, controllers.MessageController,
 		controllers.MessagesController, controllers.DLQController, controllers.ChannelsController, controllers.MessagesStatusController, controllers.JobRequeueController,
 		controllers.JobStatusController, controllers.ScheduledMessageController, controllers.ScheduledMessagesController, controllers.DLQStatusController,
-		controllers.DLQPurgeController, controllers.DeadJobDeleteController, controllers.InternalJobEnqueueController,
+		controllers.DLQPurgeController, controllers.ConsumerPurgeController, controllers.DeadJobDeleteController, controllers.InternalJobEnqueueController,
 		controllers.ConsumerDispatchPauseController, controllers.GlobalDispatchPauseController, controllers.DispatchPausesController)
 	return apiRouter
 }

@@ -567,6 +567,41 @@ func (_m *DeliveryJobRepository) MarkQueuedJobAsDead(deliveryJob *data.DeliveryJ
 	return r0
 }
 
+// PurgeJobsForConsumer provides a mock function with given fields: consumer
+func (_m *DeliveryJobRepository) PurgeJobsForConsumer(consumer *data.Consumer) (int64, int64, error) {
+	ret := _m.Called(consumer)
+
+	if len(ret) == 0 {
+		panic("no return value specified for PurgeJobsForConsumer")
+	}
+
+	var r0 int64
+	var r1 int64
+	var r2 error
+	if rf, ok := ret.Get(0).(func(*data.Consumer) (int64, int64, error)); ok {
+		return rf(consumer)
+	}
+	if rf, ok := ret.Get(0).(func(*data.Consumer) int64); ok {
+		r0 = rf(consumer)
+	} else {
+		r0 = ret.Get(0).(int64)
+	}
+
+	if rf, ok := ret.Get(1).(func(*data.Consumer) int64); ok {
+		r1 = rf(consumer)
+	} else {
+		r1 = ret.Get(1).(int64)
+	}
+
+	if rf, ok := ret.Get(2).(func(*data.Consumer) error); ok {
+		r2 = rf(consumer)
+	} else {
+		r2 = ret.Error(2)
+	}
+
+	return r0, r1, r2
+}
+
 // RequeueDeadJob provides a mock function with given fields: job
 func (_m *DeliveryJobRepository) RequeueDeadJob(job *data.DeliveryJob) (int64, error) {
 	ret := _m.Called(job)

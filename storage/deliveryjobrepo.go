@@ -504,6 +504,58 @@ func (djRepo *DeliveryJobDBRepository) DeleteDeadJobsForConsumer(consumer *data.
 	return rowsAffected, err
 }
 
+// purgeJobsBatchSize bounds how many rows one transaction deletes when purging a consumer's jobs, so purging a large
+// backlog does not hold locks on job or job_parking for long
+var purgeJobsBatchSize int64 = 5000
+
+// PurgeJobsForConsumer deletes every job of the consumer, in any status, from both job and job_parking, in committed
+// batches of purgeJobsBatchSize. DEAD jobs are deleted first so their count can be reported separately for the DLQ
+// summary. Messages are left alone; the pruner removes a message once it has no undelivered or parked jobs. If the
+// call is interrupted the committed batches stay deleted, so calling it again continues from there.
+func (djRepo *DeliveryJobDBRepository) PurgeJobsForConsumer(consumer *data.Consumer) (deletedCount int64, deadCount int64, err error) {
+	deadCount, err = djRepo.deleteInBatches("DELETE FROM job WHERE id IN (SELECT id FROM (SELECT id FROM job WHERE consumerId = ? AND status = ? LIMIT ?) AS batch)",
+		consumer.ID, data.JobDead)
+	deletedCount = deadCount
+	if err != nil {
+		return deletedCount, deadCount, err
+	}
+	var count int64
+	count, err = djRepo.deleteInBatches("DELETE FROM job WHERE id IN (SELECT id FROM (SELECT id FROM job WHERE consumerId = ? LIMIT ?) AS batch)", consumer.ID)
+	deletedCount += count
+	if err != nil {
+		return deletedCount, deadCount, err
+	}
+	count, err = djRepo.deleteInBatches("DELETE FROM job_parking WHERE seq IN (SELECT seq FROM (SELECT seq FROM job_parking WHERE consumerId = ? LIMIT ?) AS batch)", consumer.ID)
+	deletedCount += count
+	return deletedCount, deadCount, err
+}
+
+// deleteInBatches runs a DELETE whose last placeholder is the batch LIMIT, one committed transaction per batch, until a
+// batch deletes fewer rows than the batch size. The LIMIT sits in a derived table because MySQL rejects LIMIT directly
+// inside an IN subquery.
+func (djRepo *DeliveryJobDBRepository) deleteInBatches(query string, args ...interface{}) (int64, error) {
+	var total int64
+	batchArgs := append(args, purgeJobsBatchSize)
+	for {
+		var rowsAffected int64
+		err := transactionalWrites(djRepo.db, func(tx *sql.Tx) error {
+			result, execErr := tx.Exec(query, batchArgs...)
+			if execErr != nil {
+				return execErr
+			}
+			rowsAffected, execErr = result.RowsAffected()
+			return execErr
+		})
+		if err != nil {
+			return total, err
+		}
+		total += rowsAffected
+		if rowsAffected < purgeJobsBatchSize {
+			return total, nil
+		}
+	}
+}
+
 // DeleteDeadJob deletes a single dead job where retry is exhausted; returns rows affected (0 or 1)
 func (djRepo *DeliveryJobDBRepository) DeleteDeadJob(job *data.DeliveryJob, maxRetryCount uint) (int64, error) {
 	var rowsAffected int64

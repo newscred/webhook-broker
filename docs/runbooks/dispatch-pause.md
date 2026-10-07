@@ -115,6 +115,26 @@ Not covered by the automated integration tests. In a test environment:
    SELECT COUNT(*) FROM job j JOIN job_parking p ON j.id = p.id;  -- expect 0
    ```
 
+## Remove a consumer that still has jobs
+
+`DELETE /channel/{channel}/consumer/{consumer}` fails with `409` while any job of the consumer remains in `job` or
+`job_parking`, delivered jobs included (both tables reference `consumer` with `ON DELETE RESTRICT`). To remove it for
+good, discarding its undelivered jobs:
+
+1. Pause the consumer (above) and poll `GET .../dispatch-pause` until `inflightJobCount` is `0`.
+2. Purge its jobs. It requires the consumer's own pause (`409` otherwise), deletes from `job` and `job_parking` in
+   committed batches of 5000, and leaves messages for the pruner. If it errors or times out, call it again; repeat
+   until `deletedCount` is `0`.
+
+   ```bash
+   curl -X POST "$BROKER/channel/$CHANNEL/consumer/$CONSUMER/purge" \
+     -H "X-Broker-Channel-Token: $CHANNEL_TOKEN" -H "X-Broker-Consumer-Token: $CONSUMER_TOKEN"
+   # {"deletedCount": 1234}
+   ```
+
+3. Delete the consumer (`If-Unmodified-Since` as usual). The pause row goes with it. If a message arrived after the
+   purge, the delete returns `409` again: purge once more and retry.
+
 ## Rollback
 
 1. Resume every pause (`GET /dispatch-pauses` must show no pauses).
