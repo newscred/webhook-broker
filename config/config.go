@@ -89,21 +89,23 @@ func getUserHomeDirBasedDefaultConfigFileLocation() string {
 
 // Config represents the application configuration
 type Config struct {
-	DBDialect                 DBDialect
-	DBConnectionURL           string
-	DBConnectionMaxIdleTime   time.Duration
-	DBConnectionMaxLifetime   time.Duration
-	DBMaxIdleConnections      uint16
-	DBMaxOpenConnections      uint16
-	HTTPListeningAddr         string
-	HTTPReadTimeout           time.Duration
-	HTTPWriteTimeout          time.Duration
-	LogFilename               string
-	MaxFileSize               uint
-	MaxBackups                uint
-	MaxAge                    uint
-	CompressBackupsEnabled    bool
-	SeedData                  SeedData
+	DBDialect DBDialect
+	// DBConnectionURL embeds the DB password; never serialized (the config is logged at startup)
+	DBConnectionURL         string `json:"-"`
+	DBConnectionMaxIdleTime time.Duration
+	DBConnectionMaxLifetime time.Duration
+	DBMaxIdleConnections    uint16
+	DBMaxOpenConnections    uint16
+	HTTPListeningAddr       string
+	HTTPReadTimeout         time.Duration
+	HTTPWriteTimeout        time.Duration
+	LogFilename             string
+	MaxFileSize             uint
+	MaxBackups              uint
+	MaxAge                  uint
+	CompressBackupsEnabled  bool
+	// SeedData carries pre-configured producer/consumer/channel tokens; never serialized (the config is logged at startup)
+	SeedData                  SeedData `json:"-"`
 	TokenRequestHeaderName    string
 	UserAgent                 string
 	ConnectionTimeout         time.Duration
@@ -135,8 +137,9 @@ type Config struct {
 	// DLQ configuration
 	DLQSummaryUpdateIntervalSeconds uint
 	// Gateway auth configuration
-	GatewayAuthMode               string
-	HMACSharedSecret              string
+	GatewayAuthMode string
+	// HMACSharedSecret is a secret and is never serialized (the config is logged at startup)
+	HMACSharedSecret              string `json:"-"`
 	HMACTimestampToleranceSeconds uint
 	AuthExemptPaths               string
 	// Dispatch pause configuration; the admin token is a secret and is never serialized (the config is logged at startup)
