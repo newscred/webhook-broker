@@ -158,7 +158,7 @@ func getConsumerWithValidation(w http.ResponseWriter, r *http.Request, params ht
 		writeNotFound(w)
 		valid = false
 	} else if channel.Token != channelToken {
-		logger.Error().Msg(fmt.Sprintf("channel token did not match: %s vs %s", channel.Token, channelToken))
+		logger.Error().Str("channelId", channelID).Msg("channel token did not match")
 		writeStatus(w, http.StatusForbidden, errChannelTokenNotMatching)
 		valid = false
 	} else if consumer, err = consumerRepo.Get(channelID, consumerID); err != nil {
@@ -166,7 +166,7 @@ func getConsumerWithValidation(w http.ResponseWriter, r *http.Request, params ht
 		writeStatus(w, http.StatusUnauthorized, errConsumerDoesNotExist)
 		valid = false
 	} else if consumer.Token != consumerToken {
-		logger.Error().Msg(fmt.Sprintf("consumer token did not match: %s vs %s", consumer.Token, consumerToken))
+		logger.Error().Str("channelId", channelID).Str("consumerId", consumerID).Msg("consumer token did not match")
 		writeStatus(w, http.StatusForbidden, errConsumerTokenNotMatching)
 		valid = false
 	} else if consumer.Type != data.PullConsumer {

@@ -54,7 +54,7 @@ func TestConfigureAPI(t *testing.T) {
 	mListener.On("ServerStartFailed", mock.Anything).Return()
 	mListener.On("ServerShutdownCompleted").Return()
 	mAppRepo.On("GetApp").Return(defaultApp, nil)
-	ConfigureAPI(configuration, mListener, NewRouter(&Controllers{StatusController: NewStatusController(mAppRepo),
+	ConfigureAPI(configuration, mListener, NewRouter(&Controllers{StatusController: NewStatusController(mAppRepo, nil),
 		ProducersController: &ProducersController{}, ProducerController: &ProducerController{}, ChannelController: &ChannelController{}}), &noopGatewayAuthConfig{})
 	<-mListener.serverListener
 	mListener.AssertExpectations(t)

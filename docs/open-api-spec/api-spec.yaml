@@ -40,6 +40,10 @@ paths:
           description: Producer not found
     put:
       summary: Update a specific producer
+      description: Requires `X-Broker-Admin-Token` once `[dispatch-pause] admin-token` is configured; open otherwise.
+      security:
+        - AdminToken: []
+        - {}
       tags:
         - Producers
       parameters:
@@ -66,6 +70,8 @@ paths:
                 name:
                   type: string
       responses:
+        '401':
+          description: Admin token missing or not matching (only once `[dispatch-pause] admin-token` is configured)
         '200':
           description: Successful update
           content:
@@ -114,6 +120,10 @@ paths:
           description: Channel not found
     put:
       summary: Update a specific channel
+      description: Requires `X-Broker-Admin-Token` once `[dispatch-pause] admin-token` is configured; open otherwise.
+      security:
+        - AdminToken: []
+        - {}
       tags:
         - Channels
       parameters:
@@ -140,6 +150,8 @@ paths:
                 name:
                   type: string
       responses:
+        '401':
+          description: Admin token missing or not matching (only once `[dispatch-pause] admin-token` is configured)
         '200':
           description: Successful update
           content:
@@ -199,6 +211,10 @@ paths:
           description: Consumer not found
     put:
       summary: Update a specific consumer
+      description: Requires `X-Broker-Admin-Token` once `[dispatch-pause] admin-token` is configured; open otherwise.
+      security:
+        - AdminToken: []
+        - {}
       tags:
         - Consumers
       parameters:
@@ -234,6 +250,8 @@ paths:
                 type:
                   type: string
       responses:
+        '401':
+          description: Admin token missing or not matching (only once `[dispatch-pause] admin-token` is configured)
         '200':
           description: Successful update
           content:
@@ -248,6 +266,10 @@ paths:
           description: Precondition failed - resource has been modified
     delete:
       summary: Delete a specific consumer
+      description: Requires `X-Broker-Admin-Token` once `[dispatch-pause] admin-token` is configured; open otherwise.
+      security:
+        - AdminToken: []
+        - {}
       tags:
         - Consumers
       parameters:
@@ -268,6 +290,8 @@ paths:
             type: string
           description: Only delete if the resource has not been modified since this timestamp
       responses:
+        '401':
+          description: Admin token missing or not matching (only once `[dispatch-pause] admin-token` is configured)
         '204':
           description: Successful deletion
         '404':
@@ -510,6 +534,10 @@ paths:
           description: Precondition failed
     delete:
       summary: Delete a single dead job
+      description: Requires `X-Broker-Admin-Token` once `[dispatch-pause] admin-token` is configured; open otherwise.
+      security:
+        - AdminToken: []
+        - {}
       tags:
         - DLQ
       parameters:
@@ -539,6 +567,8 @@ paths:
           schema:
             type: string
       responses:
+        '401':
+          description: Admin token missing or not matching (only once `[dispatch-pause] admin-token` is configured)
         '204':
           description: Dead job deleted successfully
         '403':
@@ -776,6 +806,10 @@ paths:
           description: Consumer not found
     delete:
       summary: Purge all dead jobs for a consumer
+      description: Requires `X-Broker-Admin-Token` once `[dispatch-pause] admin-token` is configured; open otherwise.
+      security:
+        - AdminToken: []
+        - {}
       tags:
         - DLQ
       parameters:
@@ -800,6 +834,8 @@ paths:
           schema:
             type: string
       responses:
+        '401':
+          description: Admin token missing or not matching (only once `[dispatch-pause] admin-token` is configured)
         '200':
           description: Dead jobs deleted
           content:
@@ -845,6 +881,58 @@ paths:
           description: Bad request
         '404':
           description: Consumer not found
+  /channel/{channelId}/consumer/{consumerId}/purge:
+    post:
+      summary: Purge all of a dispatch-paused consumer's jobs so it can be deleted
+      description: >-
+        Deletes the consumer's jobs in every status from job and job_parking, in committed batches of 5000, leaving
+        messages for the pruner. The consumer must be dispatch-paused. Call again until deletedCount is 0. Requires
+        `X-Broker-Admin-Token` once `[dispatch-pause] admin-token` is configured.
+      tags:
+        - Consumers
+      security:
+        - AdminToken: []
+        - {}
+      parameters:
+        - name: channelId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: consumerId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: X-Broker-Channel-Token
+          in: header
+          required: true
+          schema:
+            type: string
+        - name: X-Broker-Consumer-Token
+          in: header
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Jobs deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  deletedCount:
+                    type: integer
+                    format: int64
+        '401':
+          description: Admin token missing or not matching (only once `[dispatch-pause] admin-token` is configured)
+        '403':
+          description: Token mismatch
+        '404':
+          description: Channel or consumer not found
+        '409':
+          description: Consumer is not dispatch-paused
   /dlq-status:
     get:
       summary: Get DLQ status summary across all consumers
@@ -1088,6 +1176,7 @@ components:
           type: string
         Token:
           type: string
+          description: Empty unless the request carries `X-Broker-Admin-Token`, once `[dispatch-pause] admin-token` is configured
         ChangedAt:
           type: string
           format: date-time

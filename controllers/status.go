@@ -27,14 +27,15 @@ var getJSON = func(buf *bytes.Buffer, data interface{}) error {
 }
 
 // NewStatusController Factory for new StatusController
-func NewStatusController(appRepo storage.AppRepository) *StatusController {
-	statusController := &StatusController{appRepository: appRepo}
+func NewStatusController(appRepo storage.AppRepository, adminAuth *AdminAuth) *StatusController {
+	statusController := &StatusController{appRepository: appRepo, AdminAuth: adminAuth}
 	return statusController
 }
 
 // StatusController is the controller for `/_status` endpoint
 type StatusController struct {
 	appRepository storage.AppRepository
+	AdminAuth     *AdminAuth
 }
 
 // GetPath returns the endpoint path
@@ -55,7 +56,7 @@ func (cont *StatusController) Get(w http.ResponseWriter, r *http.Request, _ http
 		writeErr(w, err)
 		return
 	}
-	data := AppData{SeedData: app.GetSeedData(), AppStatus: app.GetStatus()}
+	data := AppData{SeedData: cont.AdminAuth.redactSeedData(r, app.GetSeedData()), AppStatus: app.GetStatus()}
 	writeJSON(w, data)
 }
 

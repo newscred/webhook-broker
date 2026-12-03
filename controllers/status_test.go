@@ -72,7 +72,7 @@ func createTestRouter(endpoints ...EndpointController) http.Handler {
 
 func TestStatus(t *testing.T) {
 	mAppRepo := new(storagemocks.AppRepository)
-	statusController := NewStatusController(mAppRepo)
+	statusController := NewStatusController(mAppRepo, nil)
 	testRouter := createTestRouter(statusController)
 	mAppRepo.On("GetApp").Return(defaultApp, nil)
 	req, _ := http.NewRequest("GET", "/_status", nil)
@@ -90,7 +90,7 @@ func TestStatus(t *testing.T) {
 
 func TestStatus_AppDataError(t *testing.T) {
 	mAppRepo := new(storagemocks.AppRepository)
-	testRouter := createTestRouter(NewStatusController(mAppRepo))
+	testRouter := createTestRouter(NewStatusController(mAppRepo, nil))
 	err := errors.New("App could not be returned")
 	mAppRepo.On("GetApp").Return(defaultApp, err)
 	req, _ := http.NewRequest("GET", "/_status", nil)
@@ -103,7 +103,7 @@ func TestStatus_AppDataError(t *testing.T) {
 
 func TestStatus_JSONMarshalError(t *testing.T) {
 	mAppRepo := new(storagemocks.AppRepository)
-	testRouter := createTestRouter(NewStatusController(mAppRepo))
+	testRouter := createTestRouter(NewStatusController(mAppRepo, nil))
 	mAppRepo.On("GetApp").Return(defaultApp, nil)
 	err := errors.New("App could not be returned")
 	oldGetJSON := getJSON

@@ -263,6 +263,16 @@ Pause delivery per consumer or globally while broadcasts keep being accepted. Te
 - Prune candidates exclude messages with parked jobs, and `job_parking.messageId` is `ON DELETE RESTRICT`. Keep both if the prune query changes.
 - Do not pause anything until every broker node and the pruner run a version with this feature.
 
+## Admin Token Enforcement
+
+`controllers.AdminAuth` (`controllers/adminauth.go`) reuses `[dispatch-pause] admin-token` (`X-Broker-Admin-Token`).
+
+- Once the token is configured, `AdminAuth.Allow` gates `PUT` channel, producer and consumer, `DELETE` consumer, consumer purge, DLQ purge and dead-job delete (401 without it). The destructive job endpoints still check the channel and consumer tokens as well.
+- `AdminAuth.CanSeeTokens` blanks `Token` in channel, producer and consumer responses and in `/_status` seed data (including `DataHash`, which embeds the serialised seed data) unless the request carries the token. `/_status` itself stays open for health checks.
+- With no token configured (and for a nil `*AdminAuth`, as in most controller tests) everything stays open as before, and `NewAdminAuth` logs a startup warning.
+- Operational endpoints are unaffected: broadcast, pull-consumer job APIs, requeue and consumer dispatch-pause use the channel and producer/consumer tokens only.
+- Every integration-test broker config sets the admin token, so the suite runs with enforcement on; the shared tester client sends the token (`adminTokenTransport`), and `integration-test/adminauth.go` checks enforcement with a plain client.
+
 ## Gateway Authentication (HMAC)
 
 Optional HMAC-SHA256 request authentication for public-facing deployments.

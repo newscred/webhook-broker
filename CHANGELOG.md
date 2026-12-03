@@ -15,6 +15,13 @@ This contains all the release of the project from oldest to newest.
 - Prune never removes messages that still have parked jobs
 - `POST /channel/{channelId}/consumer/{consumerId}/purge` deletes all of a dispatch-paused consumer's jobs (`job` and `job_parking`, in committed batches of 5000) so it can then be deleted; returns `{"deletedCount": N}` ([runbook](docs/runbooks/dispatch-pause.md#remove-a-consumer-that-still-has-jobs))
 
+### Security
+
+- Once `[dispatch-pause] admin-token` is set, `X-Broker-Admin-Token` is required to create, update or delete channels, producers and consumers (`PUT /channel/{channelId}`, `PUT /producer/{producerId}`, `PUT|DELETE /channel/{channelId}/consumer/{consumerId}`) and for consumer purge, DLQ purge and dead-job delete. These endpoints previously accepted anyone who could reach the broker: anyone could subscribe a new consumer to any channel, or redirect an existing consumer's callback URL
+- Once the admin token is set, `GET /channel/{channelId}`, `GET /producer/{producerId}`, `GET /channel/{channelId}/consumer/{consumerId}` and `/_status` return empty tokens unless the request carries the admin token. `/_status` stays open for health checks
+- With no admin token configured, all of the above behave as before; the broker logs a startup warning
+- Token mismatches on broadcast and pull-consumer endpoints no longer log the expected and presented token values
+
 ### Configuration Changes
 
 - Added `[dispatch-pause]` section: `admin-token`, `registry-refresh-interval-seconds`, `drain-interval-seconds`, `drain-page-size`, `handoff-mode`, `handoff-lease-seconds`, `handoff-timeout-seconds`, `handoff-max-attempts`, `handoff-concurrency`, `handoff-high-water-mark`, `handoff-local-fallback` (see [configuration](docs/configuration.md))
@@ -24,6 +31,7 @@ This contains all the release of the project from oldest to newest.
 
 - Migration `000014` adds two new, empty tables (instant)
 - Do not pause anything until every broker node and the prune job run this version
+- Before setting `[dispatch-pause] admin-token` on a broker that is already running, make every client that manages channels, producers or consumers (e.g. configuration management) send `X-Broker-Admin-Token`; with the token set, their `PUT`s get `401` and their `GET`s see empty tokens
 
 ### Bug Fixes
 

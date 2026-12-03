@@ -80,17 +80,23 @@ func getUpdateData(r *http.Request, defaultName string) (token string, name stri
 // ProducerController is for /producer/:prodId
 type ProducerController struct {
 	ProducerRepo storage.ProducerRepository
+	AdminAuth    *AdminAuth
 }
 
 // Get implements the /producer/:prodId GET endpoint
 func (prodController *ProducerController) Get(w http.ResponseWriter, r *http.Request, param httprouter.Params) {
 	producerID := param.ByName(producerIDPathParamKey)
 	producerModel, err := prodController.ProducerRepo.Get(producerID)
-	writeGetResult(err, writeNotFound, w, getMessageStakeholder(producerID, &producerModel.MessageStakeholder))
+	stakeholder := getMessageStakeholder(producerID, &producerModel.MessageStakeholder)
+	prodController.AdminAuth.redactStakeholder(r, stakeholder)
+	writeGetResult(err, writeNotFound, w, stakeholder)
 }
 
 // Put implements the /producer/:prodId PUT endpoint
 func (prodController *ProducerController) Put(w http.ResponseWriter, r *http.Request, param httprouter.Params) {
+	if !prodController.AdminAuth.Allow(w, r) {
+		return
+	}
 	validRequest := checkFormContentType(r, w)
 	producerID := param.ByName(producerIDPathParamKey)
 	producerModel, err := prodController.ProducerRepo.Get(producerID)
@@ -159,8 +165,8 @@ func (prodController *ProducersController) FormatAsRelativeLink(params ...httpro
 }
 
 // NewProducerController initialize new producers controller
-func NewProducerController(producerRepo storage.ProducerRepository) *ProducerController {
-	return &ProducerController{ProducerRepo: producerRepo}
+func NewProducerController(producerRepo storage.ProducerRepository, adminAuth *AdminAuth) *ProducerController {
+	return &ProducerController{ProducerRepo: producerRepo, AdminAuth: adminAuth}
 }
 
 // NewProducersController initialize new producers controller
