@@ -22,7 +22,7 @@ docker compose -f docker-compose.integration-test.yaml build
 docker compose -f docker-compose.integration-test.yaml run --rm --name tester -e ITEST_ONLY=dispatch-pause tester
 ```
 
-`-e ITEST_ONLY=admin-auth` runs only the admin-token enforcement scenario in `adminauth.go` (exit codes 160-169). Every test broker config sets `[dispatch-pause] admin-token`, so enforcement is on throughout the suite; the shared test client sends the admin token on every request (`adminTokenTransport`).
+`-e ITEST_ONLY=admin-auth` runs only the admin-token enforcement scenario in `adminauth.go` (exit codes 160-169). Every test broker config sets `[dispatch-pause] admin-token` and `admin-token-required-for-management=true`, so enforcement is on throughout the suite; the shared test client sends the admin token on every request (`adminTokenTransport`).
 
 `-e ITEST_ONLY=consumer-purge` runs only the consumer removal scenario (pause, purge, delete) in `consumerpurge.go` (exit codes 150-159).
 

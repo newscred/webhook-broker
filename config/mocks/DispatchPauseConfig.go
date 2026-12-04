@@ -211,6 +211,24 @@ func (_m *DispatchPauseConfig) IsAdminTokenConfigured() bool {
 	return r0
 }
 
+// IsAdminTokenRequiredForManagement provides a mock function with no fields
+func (_m *DispatchPauseConfig) IsAdminTokenRequiredForManagement() bool {
+	ret := _m.Called()
+
+	if len(ret) == 0 {
+		panic("no return value specified for IsAdminTokenRequiredForManagement")
+	}
+
+	var r0 bool
+	if rf, ok := ret.Get(0).(func() bool); ok {
+		r0 = rf()
+	} else {
+		r0 = ret.Get(0).(bool)
+	}
+
+	return r0
+}
+
 // IsHTTPHandoffEnabled provides a mock function with no fields
 func (_m *DispatchPauseConfig) IsHTTPHandoffEnabled() bool {
 	ret := _m.Called()

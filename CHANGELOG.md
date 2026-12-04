@@ -17,21 +17,22 @@ This contains all the release of the project from oldest to newest.
 
 ### Security
 
-- Once `[dispatch-pause] admin-token` is set, `X-Broker-Admin-Token` is required to create, update or delete channels, producers and consumers (`PUT /channel/{channelId}`, `PUT /producer/{producerId}`, `PUT|DELETE /channel/{channelId}/consumer/{consumerId}`) and for consumer purge, DLQ purge and dead-job delete. These endpoints previously accepted anyone who could reach the broker: anyone could subscribe a new consumer to any channel, or redirect an existing consumer's callback URL
-- Once the admin token is set, `GET /channel/{channelId}`, `GET /producer/{producerId}`, `GET /channel/{channelId}/consumer/{consumerId}` and `/_status` return empty tokens unless the request carries the admin token. `/_status` stays open for health checks
-- With no admin token configured, all of the above behave as before; the broker logs a startup warning
+- New opt-in `[dispatch-pause] admin-token-required-for-management` (default `false`, needs `admin-token`). When on, `X-Broker-Admin-Token` is required to create, update or delete channels, producers and consumers (`PUT /channel/{channelId}`, `PUT /producer/{producerId}`, `PUT|DELETE /channel/{channelId}/consumer/{consumerId}`) and for consumer purge, DLQ purge and dead-job delete. These endpoints previously accepted anyone who could reach the broker: anyone could subscribe a new consumer to any channel, or redirect an existing consumer's callback URL
+- When it is on, `GET /channel/{channelId}`, `GET /producer/{producerId}`, `GET /channel/{channelId}/consumer/{consumerId}` and `/_status` return empty tokens unless the request carries the admin token. `/_status` stays open for health checks
+- While it is off, all of the above behave as before and the broker logs a startup warning. It is separate from `admin-token` so that setting the token for dispatch pause (global pause, HTTP hand-off) does not lock out management clients
 - Token mismatches on broadcast and pull-consumer endpoints no longer log the expected and presented token values
+- **Still unauthenticated, even with the flag on:** message reads (`GET /channel/{channelId}/messages`, `/messages-status`, `/message/{messageId}` (payload and headers), `/scheduled-message/{messageId}` and `GET /channel/{channelId}/consumer/{consumerId}/dlq`) check no token, so anyone who can reach the broker can read message payloads. Consumer dispatch-pause still needs only the channel and consumer tokens. Gating these is a follow-up
 
 ### Configuration Changes
 
-- Added `[dispatch-pause]` section: `admin-token`, `registry-refresh-interval-seconds`, `drain-interval-seconds`, `drain-page-size`, `handoff-mode`, `handoff-lease-seconds`, `handoff-timeout-seconds`, `handoff-max-attempts`, `handoff-concurrency`, `handoff-high-water-mark`, `handoff-local-fallback` (see [configuration](docs/configuration.md))
+- Added `[dispatch-pause]` section: `admin-token`, `admin-token-required-for-management`, `registry-refresh-interval-seconds`, `drain-interval-seconds`, `drain-page-size`, `handoff-mode`, `handoff-lease-seconds`, `handoff-timeout-seconds`, `handoff-max-attempts`, `handoff-concurrency`, `handoff-high-water-mark`, `handoff-local-fallback` (see [configuration](docs/configuration.md))
 - `[broker] retrigger-base-endpoint` is now used as the hand-off target; point it at the load balancer in clustered deployments
 
 ### Upgrade Notes
 
 - Migration `000014` adds two new, empty tables (instant)
 - Do not pause anything until every broker node and the prune job run this version
-- Before setting `[dispatch-pause] admin-token` on a broker that is already running, make every client that manages channels, producers or consumers (e.g. configuration management) send `X-Broker-Admin-Token`; with the token set, their `PUT`s get `401` and their `GET`s see empty tokens
+- Before turning on `admin-token-required-for-management`, make every client that manages channels, producers or consumers (e.g. configuration management) send `X-Broker-Admin-Token`; once it is on, their `PUT`s get `401` and their `GET`s see empty tokens
 
 ### Bug Fixes
 

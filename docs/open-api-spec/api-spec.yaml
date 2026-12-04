@@ -40,7 +40,7 @@ paths:
           description: Producer not found
     put:
       summary: Update a specific producer
-      description: Requires `X-Broker-Admin-Token` once `[dispatch-pause] admin-token` is configured; open otherwise.
+      description: Requires `X-Broker-Admin-Token` once `[dispatch-pause] admin-token-required-for-management` is on; open otherwise.
       security:
         - AdminToken: []
         - {}
@@ -71,7 +71,7 @@ paths:
                   type: string
       responses:
         '401':
-          description: Admin token missing or not matching (only once `[dispatch-pause] admin-token` is configured)
+          description: Admin token missing or not matching (only once `[dispatch-pause] admin-token-required-for-management` is on)
         '200':
           description: Successful update
           content:
@@ -120,7 +120,7 @@ paths:
           description: Channel not found
     put:
       summary: Update a specific channel
-      description: Requires `X-Broker-Admin-Token` once `[dispatch-pause] admin-token` is configured; open otherwise.
+      description: Requires `X-Broker-Admin-Token` once `[dispatch-pause] admin-token-required-for-management` is on; open otherwise.
       security:
         - AdminToken: []
         - {}
@@ -151,7 +151,7 @@ paths:
                   type: string
       responses:
         '401':
-          description: Admin token missing or not matching (only once `[dispatch-pause] admin-token` is configured)
+          description: Admin token missing or not matching (only once `[dispatch-pause] admin-token-required-for-management` is on)
         '200':
           description: Successful update
           content:
@@ -211,7 +211,7 @@ paths:
           description: Consumer not found
     put:
       summary: Update a specific consumer
-      description: Requires `X-Broker-Admin-Token` once `[dispatch-pause] admin-token` is configured; open otherwise.
+      description: Requires `X-Broker-Admin-Token` once `[dispatch-pause] admin-token-required-for-management` is on; open otherwise.
       security:
         - AdminToken: []
         - {}
@@ -251,7 +251,7 @@ paths:
                   type: string
       responses:
         '401':
-          description: Admin token missing or not matching (only once `[dispatch-pause] admin-token` is configured)
+          description: Admin token missing or not matching (only once `[dispatch-pause] admin-token-required-for-management` is on)
         '200':
           description: Successful update
           content:
@@ -266,7 +266,7 @@ paths:
           description: Precondition failed - resource has been modified
     delete:
       summary: Delete a specific consumer
-      description: Requires `X-Broker-Admin-Token` once `[dispatch-pause] admin-token` is configured; open otherwise.
+      description: Requires `X-Broker-Admin-Token` once `[dispatch-pause] admin-token-required-for-management` is on; open otherwise.
       security:
         - AdminToken: []
         - {}
@@ -291,7 +291,7 @@ paths:
           description: Only delete if the resource has not been modified since this timestamp
       responses:
         '401':
-          description: Admin token missing or not matching (only once `[dispatch-pause] admin-token` is configured)
+          description: Admin token missing or not matching (only once `[dispatch-pause] admin-token-required-for-management` is on)
         '204':
           description: Successful deletion
         '404':
@@ -534,7 +534,7 @@ paths:
           description: Precondition failed
     delete:
       summary: Delete a single dead job
-      description: Requires `X-Broker-Admin-Token` once `[dispatch-pause] admin-token` is configured; open otherwise.
+      description: Requires `X-Broker-Admin-Token` once `[dispatch-pause] admin-token-required-for-management` is on; open otherwise.
       security:
         - AdminToken: []
         - {}
@@ -568,7 +568,7 @@ paths:
             type: string
       responses:
         '401':
-          description: Admin token missing or not matching (only once `[dispatch-pause] admin-token` is configured)
+          description: Admin token missing or not matching (only once `[dispatch-pause] admin-token-required-for-management` is on)
         '204':
           description: Dead job deleted successfully
         '403':
@@ -806,7 +806,7 @@ paths:
           description: Consumer not found
     delete:
       summary: Purge all dead jobs for a consumer
-      description: Requires `X-Broker-Admin-Token` once `[dispatch-pause] admin-token` is configured; open otherwise.
+      description: Requires `X-Broker-Admin-Token` once `[dispatch-pause] admin-token-required-for-management` is on; open otherwise.
       security:
         - AdminToken: []
         - {}
@@ -835,7 +835,7 @@ paths:
             type: string
       responses:
         '401':
-          description: Admin token missing or not matching (only once `[dispatch-pause] admin-token` is configured)
+          description: Admin token missing or not matching (only once `[dispatch-pause] admin-token-required-for-management` is on)
         '200':
           description: Dead jobs deleted
           content:
@@ -887,7 +887,7 @@ paths:
       description: >-
         Deletes the consumer's jobs in every status from job and job_parking, in committed batches of 5000, leaving
         messages for the pruner. The consumer must be dispatch-paused. Call again until deletedCount is 0. Requires
-        `X-Broker-Admin-Token` once `[dispatch-pause] admin-token` is configured.
+        `X-Broker-Admin-Token` once `[dispatch-pause] admin-token-required-for-management` is on.
       tags:
         - Consumers
       security:
@@ -926,7 +926,7 @@ paths:
                     type: integer
                     format: int64
         '401':
-          description: Admin token missing or not matching (only once `[dispatch-pause] admin-token` is configured)
+          description: Admin token missing or not matching (only once `[dispatch-pause] admin-token-required-for-management` is on)
         '403':
           description: Token mismatch
         '404':
@@ -1176,7 +1176,7 @@ components:
           type: string
         Token:
           type: string
-          description: Empty unless the request carries `X-Broker-Admin-Token`, once `[dispatch-pause] admin-token` is configured
+          description: Empty unless the request carries `X-Broker-Admin-Token`, once `[dispatch-pause] admin-token-required-for-management` is on
         ChangedAt:
           type: string
           format: date-time

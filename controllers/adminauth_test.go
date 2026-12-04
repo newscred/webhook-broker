@@ -23,15 +23,24 @@ const adminAuthTestToken = "admin-auth-test-token"
 
 func newEnforcedAdminAuth() *AdminAuth {
 	adminConfig := new(configmocks.DispatchPauseConfig)
-	adminConfig.On("IsAdminTokenConfigured").Return(true)
+	adminConfig.On("IsAdminTokenRequiredForManagement").Return(true)
 	adminConfig.On("GetAdminToken").Return(adminAuthTestToken)
 	return NewAdminAuth(adminConfig)
 }
 
 func newOpenAdminAuth() *AdminAuth {
 	adminConfig := new(configmocks.DispatchPauseConfig)
-	adminConfig.On("IsAdminTokenConfigured").Return(false)
+	adminConfig.On("IsAdminTokenRequiredForManagement").Return(false)
 	adminConfig.On("GetAdminToken").Return("")
+	return NewAdminAuth(adminConfig)
+}
+
+// newTokenOnlyAdminAuth has an admin token configured (e.g. for dispatch pause) without opting in to management
+// enforcement; it must stay open even for requests that send the token
+func newTokenOnlyAdminAuth() *AdminAuth {
+	adminConfig := new(configmocks.DispatchPauseConfig)
+	adminConfig.On("IsAdminTokenRequiredForManagement").Return(false)
+	adminConfig.On("GetAdminToken").Return(adminAuthTestToken)
 	return NewAdminAuth(adminConfig)
 }
 
@@ -65,6 +74,7 @@ func TestAdminAuth(t *testing.T) {
 	}{
 		{"NilIsOpen", nil, "", true},
 		{"UnconfiguredIsOpen", newOpenAdminAuth(), "", true},
+		{"TokenWithoutOptInIsOpen", newTokenOnlyAdminAuth(), "", true},
 		{"EnforcedWithoutToken", newEnforcedAdminAuth(), "", false},
 		{"EnforcedWithWrongToken", newEnforcedAdminAuth(), "wrong", false},
 		{"EnforcedWithToken", newEnforcedAdminAuth(), adminAuthTestToken, true},
@@ -190,6 +200,7 @@ func TestAdminAuthRedactsTokens(t *testing.T) {
 		expectToken bool
 	}{
 		{"Open", newOpenAdminAuth(), "", true},
+		{"TokenWithoutOptIn", newTokenOnlyAdminAuth(), "", true},
 		{"EnforcedWithoutToken", newEnforcedAdminAuth(), "", false},
 		{"EnforcedWithToken", newEnforcedAdminAuth(), adminAuthTestToken, true},
 	}

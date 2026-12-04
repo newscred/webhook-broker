@@ -1,9 +1,9 @@
 package main
 
-// Integration scenario for admin-token enforcement: with [dispatch-pause] admin-token configured (as in every
-// integration-test broker config), channel/producer/consumer management, consumer delete and purge, and DLQ deletes
-// need X-Broker-Admin-Token, and GET responses carry no tokens without it. Exit codes 160-169 are reserved for this
-// scenario.
+// Integration scenario for admin-token enforcement: with [dispatch-pause] admin-token and
+// admin-token-required-for-management=true (as in every integration-test broker config), channel/producer/consumer
+// management, consumer delete and purge, and DLQ deletes need X-Broker-Admin-Token, and GET responses carry no tokens
+// without it. Exit codes 160-169 are reserved for this scenario.
 
 import (
 	"encoding/json"

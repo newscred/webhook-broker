@@ -11,8 +11,10 @@ import (
 // endpoints (consumer purge, DLQ purge, dead-job delete) behind the admin token ([dispatch-pause] admin-token), and
 // decides whether responses may include channel, producer and consumer tokens.
 //
-// Enforcement starts once an admin token is configured. Until then the broker stays open as it always was: every
-// request is allowed and responses include tokens. A nil *AdminAuth behaves the same way.
+// Enforcement is opt-in: it needs both admin-token and admin-token-required-for-management = true. The flag is separate
+// so that setting the admin token for dispatch pause (global pause, HTTP hand-off) does not lock out management clients
+// that do not send it yet. Until enforcement is on the broker stays open as it always was: every request is allowed and
+// responses include tokens. A nil *AdminAuth behaves the same way.
 type AdminAuth struct {
 	config config.DispatchPauseConfig
 }
@@ -21,15 +23,15 @@ type AdminAuth struct {
 func NewAdminAuth(adminConfig config.DispatchPauseConfig) *AdminAuth {
 	auth := &AdminAuth{config: adminConfig}
 	if !auth.Enforced() {
-		log.Warn().Msg("no [dispatch-pause] admin-token configured: channel, producer and consumer management, consumer delete and purge, " +
-			"and DLQ deletes are unauthenticated, and GET responses and /_status include tokens")
+		log.Warn().Msg("[dispatch-pause] admin-token-required-for-management is off: channel, producer and consumer management, consumer delete " +
+			"and purge, and DLQ deletes are unauthenticated, and GET responses and /_status include tokens")
 	}
 	return auth
 }
 
-// Enforced returns true once an admin token is configured
+// Enforced returns true once admin-token-required-for-management is on (which needs an admin token)
 func (auth *AdminAuth) Enforced() bool {
-	return auth != nil && auth.config != nil && auth.config.IsAdminTokenConfigured()
+	return auth != nil && auth.config != nil && auth.config.IsAdminTokenRequiredForManagement()
 }
 
 // Allow returns true if the request may proceed: either enforcement is off or the request carries the admin token.

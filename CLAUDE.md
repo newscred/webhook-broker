@@ -265,13 +265,14 @@ Pause delivery per consumer or globally while broadcasts keep being accepted. Te
 
 ## Admin Token Enforcement
 
-`controllers.AdminAuth` (`controllers/adminauth.go`) reuses `[dispatch-pause] admin-token` (`X-Broker-Admin-Token`).
+`controllers.AdminAuth` (`controllers/adminauth.go`) reuses `[dispatch-pause] admin-token` (`X-Broker-Admin-Token`). Enforcement is opt-in through `[dispatch-pause] admin-token-required-for-management` (default `false`; `true` without `admin-token` is a config error). It is a separate switch because dispatch pause needs the token (global pause, HTTP hand-off), and setting it must not lock out management clients that don't send it yet.
 
-- Once the token is configured, `AdminAuth.Allow` gates `PUT` channel, producer and consumer, `DELETE` consumer, consumer purge, DLQ purge and dead-job delete (401 without it). The destructive job endpoints still check the channel and consumer tokens as well.
+- When enforcement is on, `AdminAuth.Allow` gates `PUT` channel, producer and consumer, `DELETE` consumer, consumer purge, DLQ purge and dead-job delete (401 without it). The destructive job endpoints still check the channel and consumer tokens as well.
 - `AdminAuth.CanSeeTokens` blanks `Token` in channel, producer and consumer responses and in `/_status` seed data (including `DataHash`, which embeds the serialised seed data) unless the request carries the token. `/_status` itself stays open for health checks.
-- With no token configured (and for a nil `*AdminAuth`, as in most controller tests) everything stays open as before, and `NewAdminAuth` logs a startup warning.
+- While it is off (and for a nil `*AdminAuth`, as in most controller tests) everything stays open as before, and `NewAdminAuth` logs a startup warning.
 - Operational endpoints are unaffected: broadcast, pull-consumer job APIs, requeue and consumer dispatch-pause use the channel and producer/consumer tokens only.
-- Every integration-test broker config sets the admin token, so the suite runs with enforcement on; the shared tester client sends the token (`adminTokenTransport`), and `integration-test/adminauth.go` checks enforcement with a plain client.
+- Not gated, even with enforcement on: message reads (`GET /channel/{channelId}/messages`, `/messages-status`, `/message/{messageId}` (payload and headers), `/scheduled-message/{messageId}` and `GET /channel/{channelId}/consumer/{consumerId}/dlq`) check no token at all. Gating them is an open follow-up.
+- Every integration-test broker config sets the admin token and `admin-token-required-for-management=true`, so the suite runs with enforcement on; the shared tester client sends the token (`adminTokenTransport`), and `integration-test/adminauth.go` checks enforcement with a plain client.
 
 ## Gateway Authentication (HMAC)
 
