@@ -54,6 +54,10 @@ default-consumer-max-concurrency=0
 # Shared secret for the global pause endpoints and the internal hand-off endpoint (X-Broker-Admin-Token).
 # Empty disables the global pause endpoints and HTTP hand-off (drained jobs are then enqueued locally)
 admin-token=
+# true makes the admin token required to create, update or delete channels, producers and consumers, and for consumer
+# purge, DLQ purge and dead-job delete; GET responses and /_status then omit tokens without it. Needs admin-token.
+# Before turning it on, make every management client (e.g. configuration management) send X-Broker-Admin-Token.
+admin-token-required-for-management=false
 # How often each node refreshes its in-memory pause snapshot
 registry-refresh-interval-seconds=5
 # Interval between drainer runs and number of parked jobs moved back per page

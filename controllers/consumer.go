@@ -38,6 +38,7 @@ type ConsumerController struct {
 	ChannelRepo   storage.ChannelRepository
 	DLQEndpoint   EndpointController
 	PauseRegistry dispatcher.PauseRegistry
+	AdminAuth     *AdminAuth
 }
 
 // NewConsumerController creates and returns a new instance of ConsumerController
@@ -46,9 +47,11 @@ func NewConsumerController(channelRepo storage.ChannelRepository, consumerRepo s
 }
 
 // NewConsumerControllerWithPauseRegistry creates a ConsumerController that reports DispatchPaused from the pause registry
-func NewConsumerControllerWithPauseRegistry(channelRepo storage.ChannelRepository, consumerRepo storage.ConsumerRepository, DLQController *DLQController, pauseRegistry dispatcher.PauseRegistry) *ConsumerController {
+// and gates management behind the admin token
+func NewConsumerControllerWithPauseRegistry(channelRepo storage.ChannelRepository, consumerRepo storage.ConsumerRepository, DLQController *DLQController, pauseRegistry dispatcher.PauseRegistry, adminAuth *AdminAuth) *ConsumerController {
 	controller := NewConsumerController(channelRepo, consumerRepo, DLQController)
 	controller.PauseRegistry = pauseRegistry
+	controller.AdminAuth = adminAuth
 	return controller
 }
 
@@ -56,6 +59,7 @@ func NewConsumerControllerWithPauseRegistry(channelRepo storage.ChannelRepositor
 func (controller *ConsumerController) Get(w http.ResponseWriter, r *http.Request, params httprouter.Params) {
 	consumer, err := controller.ConsumerRepo.Get(findParam(params, channelIDPathParamKey), findParam(params, consumerIDPathParamKey))
 	consumerModel := controller.getConsumerModel(consumer)
+	controller.AdminAuth.redactStakeholder(r, &consumerModel.MsgStakeholder)
 	writeGetResult(err, writeNotFound, w, consumerModel)
 }
 
@@ -74,6 +78,9 @@ func (controller *ConsumerController) getConsumerModel(consumer *data.Consumer) 
 
 // Put implements the PUT /channel/:channelId/consumer/:consumerId endpoint
 func (controller *ConsumerController) Put(w http.ResponseWriter, r *http.Request, params httprouter.Params) {
+	if !controller.AdminAuth.Allow(w, r) {
+		return
+	}
 	validRequest := checkFormContentType(r, w)
 	var channel *data.Channel
 	var err error
@@ -115,6 +122,9 @@ func (controller *ConsumerController) Put(w http.ResponseWriter, r *http.Request
 
 // Delete implements the DELETE /channel/:channelId/consumer/:consumerId endpoint
 func (controller *ConsumerController) Delete(w http.ResponseWriter, r *http.Request, params httprouter.Params) {
+	if !controller.AdminAuth.Allow(w, r) {
+		return
+	}
 	consumer, err := controller.ConsumerRepo.Get(findParam(params, channelIDPathParamKey), findParam(params, consumerIDPathParamKey))
 	switch err {
 	case nil:

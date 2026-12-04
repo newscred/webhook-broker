@@ -27,13 +27,14 @@ type ConsumerPurgeController struct {
 	DeliveryJobRepo storage.DeliveryJobRepository
 	DLQSummaryRepo  storage.DLQSummaryRepository
 	Metrics         *dispatcher.MetricsContainer
+	AdminAuth       *AdminAuth
 }
 
 // NewConsumerPurgeController creates a new consumer purge controller
 func NewConsumerPurgeController(channelRepo storage.ChannelRepository, consumerRepo storage.ConsumerRepository, pauseRepo storage.DispatchPauseRepository,
-	deliveryJobRepo storage.DeliveryJobRepository, dlqSummaryRepo storage.DLQSummaryRepository, metrics *dispatcher.MetricsContainer) *ConsumerPurgeController {
+	deliveryJobRepo storage.DeliveryJobRepository, dlqSummaryRepo storage.DLQSummaryRepository, metrics *dispatcher.MetricsContainer, adminAuth *AdminAuth) *ConsumerPurgeController {
 	return &ConsumerPurgeController{ChannelRepo: channelRepo, ConsumerRepo: consumerRepo, PauseRepo: pauseRepo, DeliveryJobRepo: deliveryJobRepo,
-		DLQSummaryRepo: dlqSummaryRepo, Metrics: metrics}
+		DLQSummaryRepo: dlqSummaryRepo, Metrics: metrics, AdminAuth: adminAuth}
 }
 
 // GetPath returns the endpoint's path
@@ -51,6 +52,9 @@ func (controller *ConsumerPurgeController) FormatAsRelativeLink(params ...httpro
 // runs. Returns {"deletedCount": N}; if the request is interrupted, the committed batches stay deleted and calling it
 // again continues from there.
 func (controller *ConsumerPurgeController) Post(w http.ResponseWriter, r *http.Request, params httprouter.Params) {
+	if !controller.AdminAuth.Allow(w, r) {
+		return
+	}
 	consumer, valid := getChannelConsumerWithAuth(w, r, params, controller.ChannelRepo, controller.ConsumerRepo)
 	if !valid {
 		return

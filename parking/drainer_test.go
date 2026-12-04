@@ -44,6 +44,7 @@ func newFakePauseConfig() *fakePauseConfig {
 
 func (c *fakePauseConfig) GetAdminToken() string                     { return c.token }
 func (c *fakePauseConfig) IsAdminTokenConfigured() bool              { return c.token != "" }
+func (c *fakePauseConfig) IsAdminTokenRequiredForManagement() bool   { return false }
 func (c *fakePauseConfig) GetRegistryRefreshInterval() time.Duration { return time.Second }
 func (c *fakePauseConfig) GetDrainInterval() time.Duration           { return c.drainInterval }
 func (c *fakePauseConfig) GetDrainPageSize() int                     { return c.pageSize }

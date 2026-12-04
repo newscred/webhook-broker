@@ -47,7 +47,7 @@ func ProducerTestSetup() {
 }
 
 func TestProducersControllerGet(t *testing.T) {
-	testRouter := createTestRouter(NewProducersController(producerRepo, NewProducerController(producerRepo)))
+	testRouter := createTestRouter(NewProducersController(producerRepo, NewProducerController(producerRepo, nil)))
 	req, _ := http.NewRequest("GET", "/producers", nil)
 	rr := httptest.NewRecorder()
 	testRouter.ServeHTTP(rr, req)
@@ -100,7 +100,7 @@ func TestProducersControllerGet_Error(t *testing.T) {
 	mockProducerRepo := new(storagemocks.ProducerRepository)
 	expectedErr := errors.New("GetList error")
 	mockProducerRepo.On("GetList", mock.Anything).Return(nil, nil, expectedErr)
-	testRouter := createTestRouter(NewProducersController(mockProducerRepo, NewProducerController(mockProducerRepo)))
+	testRouter := createTestRouter(NewProducersController(mockProducerRepo, NewProducerController(mockProducerRepo, nil)))
 	req, _ := http.NewRequest("GET", "/producers", nil)
 	rr := httptest.NewRecorder()
 	testRouter.ServeHTTP(rr, req)
@@ -108,18 +108,18 @@ func TestProducersControllerGet_Error(t *testing.T) {
 }
 
 func TestProducersFormatAsRelativeLink(t *testing.T) {
-	listController := NewProducersController(producerRepo, NewProducerController(producerRepo))
+	listController := NewProducersController(producerRepo, NewProducerController(producerRepo, nil))
 	assert.Equal(t, "/producers", listController.FormatAsRelativeLink())
 }
 
 func TestProducerControllerFormatAsRelativeLink_NoParam(t *testing.T) {
-	assert.Equal(t, "/producer/:producerId", NewProducerController(producerRepo).FormatAsRelativeLink())
+	assert.Equal(t, "/producer/:producerId", NewProducerController(producerRepo, nil).FormatAsRelativeLink())
 }
 
 func TestProducerGet(t *testing.T) {
 	t.Run("SuccessfulGet", func(t *testing.T) {
 		t.Parallel()
-		testRouter := createTestRouter(NewProducerController(producerRepo))
+		testRouter := createTestRouter(NewProducerController(producerRepo, nil))
 		req, _ := http.NewRequest("GET", "/producer/"+listTestProducerIDPrefix+"0", nil)
 		rr := httptest.NewRecorder()
 		testRouter.ServeHTTP(rr, req)
@@ -134,7 +134,7 @@ func TestProducerGet(t *testing.T) {
 	})
 	t.Run("NotFound", func(t *testing.T) {
 		t.Parallel()
-		testRouter := createTestRouter(NewProducerController(producerRepo))
+		testRouter := createTestRouter(NewProducerController(producerRepo, nil))
 		req, _ := http.NewRequest("GET", "/producer/"+time.Now().String(), nil)
 		rr := httptest.NewRecorder()
 		testRouter.ServeHTTP(rr, req)
@@ -145,7 +145,7 @@ func TestProducerGet(t *testing.T) {
 func TestCachedProducerGet(t *testing.T) {
 	t.Run("NotFound", func(t *testing.T) {
 		t.Parallel()
-		testRouter := createTestRouter(NewProducerController(cachedProducerRepo))
+		testRouter := createTestRouter(NewProducerController(cachedProducerRepo, nil))
 		req, _ := http.NewRequest("GET", "/producer/"+time.Now().String(), nil)
 		rr := httptest.NewRecorder()
 		testRouter.ServeHTTP(rr, req)
@@ -156,7 +156,7 @@ func TestCachedProducerGet(t *testing.T) {
 func TestProducerPut(t *testing.T) {
 	t.Run("SuccessfulPutCreateWithNameToken", func(t *testing.T) {
 		t.Parallel()
-		testRouter := createTestRouter(NewProducerController(producerRepo))
+		testRouter := createTestRouter(NewProducerController(producerRepo, nil))
 		req, _ := http.NewRequest("PUT", "/producer/"+createProducerIDWithData, nil)
 		req.Header.Add(headerContentType, formDataContentTypeHeaderValue)
 		req.PostForm = url.Values{}
@@ -173,7 +173,7 @@ func TestProducerPut(t *testing.T) {
 	})
 	t.Run("SuccessfulPutCreateWithoutNameToken", func(t *testing.T) {
 		t.Parallel()
-		testRouter := createTestRouter(NewProducerController(producerRepo))
+		testRouter := createTestRouter(NewProducerController(producerRepo, nil))
 		req, _ := http.NewRequest("PUT", "/producer/"+createProducerIDWithoutData, nil)
 		req.Header.Add(headerContentType, formDataContentTypeHeaderValue)
 		rr := httptest.NewRecorder()
@@ -187,7 +187,7 @@ func TestProducerPut(t *testing.T) {
 	})
 	t.Run("SuccessfulPutUpdate", func(t *testing.T) {
 		t.Parallel()
-		testRouter := createTestRouter(NewProducerController(producerRepo))
+		testRouter := createTestRouter(NewProducerController(producerRepo, nil))
 		greq, _ := http.NewRequest("GET", "/producer/"+listTestProducerIDPrefix+"0", nil)
 		grr := httptest.NewRecorder()
 		testRouter.ServeHTTP(grr, greq)
@@ -209,7 +209,7 @@ func TestProducerPut(t *testing.T) {
 	})
 	t.Run("415", func(t *testing.T) {
 		t.Parallel()
-		testRouter := createTestRouter(NewProducerController(producerRepo))
+		testRouter := createTestRouter(NewProducerController(producerRepo, nil))
 		req, _ := http.NewRequest("PUT", "/producer/"+listTestProducerIDPrefix+"0", nil)
 		rr := httptest.NewRecorder()
 		testRouter.ServeHTTP(rr, req)
@@ -217,7 +217,7 @@ func TestProducerPut(t *testing.T) {
 	})
 	t.Run("400", func(t *testing.T) {
 		t.Parallel()
-		testRouter := createTestRouter(NewProducerController(producerRepo))
+		testRouter := createTestRouter(NewProducerController(producerRepo, nil))
 		req, _ := http.NewRequest("PUT", "/producer/"+listTestProducerIDPrefix+"0", nil)
 		req.Header.Add(headerContentType, formDataContentTypeHeaderValue)
 		rr := httptest.NewRecorder()
@@ -226,7 +226,7 @@ func TestProducerPut(t *testing.T) {
 	})
 	t.Run("412", func(t *testing.T) {
 		t.Parallel()
-		testRouter := createTestRouter(NewProducerController(producerRepo))
+		testRouter := createTestRouter(NewProducerController(producerRepo, nil))
 		req, _ := http.NewRequest("PUT", "/producer/"+listTestProducerIDPrefix+"0", nil)
 		req.Header.Add(headerContentType, formDataContentTypeHeaderValue)
 		req.Header.Add(headerUnmodifiedSince, time.Now().Add(-1*time.Duration(10)*time.Hour).Format(http.TimeFormat))
@@ -241,7 +241,7 @@ func TestProducerPut(t *testing.T) {
 		expectedErr := errors.New("error")
 		mockProducerRepo.On("Get", mock.Anything).Return(&data.Producer{}, expectedErr)
 		mockProducerRepo.On("Store", mock.Anything).Return(&data.Producer{}, expectedErr)
-		testRouter := createTestRouter(NewProducerController(mockProducerRepo))
+		testRouter := createTestRouter(NewProducerController(mockProducerRepo, nil))
 		req, _ := http.NewRequest("PUT", "/producer/"+listTestProducerIDPrefix+"0", nil)
 		req.Header.Add(headerContentType, formDataContentTypeHeaderValue)
 		rr := httptest.NewRecorder()

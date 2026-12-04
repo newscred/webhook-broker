@@ -176,8 +176,8 @@ func getNewChannelController(channelRepo storage.ChannelRepository) *ChannelCont
 		getMessagesController(),
 		bc,
 		NewMessagesStatusController(getMessagesController(), scheduledMsgsController, messageRepo, scheduledMsgRepo),
-		channelRepo,
-	)
+		channelRepo, nil)
+
 }
 
 func TestChannelPut(t *testing.T) {

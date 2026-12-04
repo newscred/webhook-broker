@@ -44,12 +44,12 @@ func newMockBrokerConfig() *configmocks.BrokerConfig {
 }
 
 func TestDLQPurgeControllerGetPath(t *testing.T) {
-	controller := NewDLQPurgeController(nil, nil, nil, nil, nil, nil)
+	controller := NewDLQPurgeController(nil, nil, nil, nil, nil, nil, nil)
 	assert.Equal(t, "/channel/:channelId/consumer/:consumerId/dlq", controller.GetPath())
 }
 
 func TestDLQPurgeControllerFormatAsRelativeLink(t *testing.T) {
-	controller := NewDLQPurgeController(nil, nil, nil, nil, nil, nil)
+	controller := NewDLQPurgeController(nil, nil, nil, nil, nil, nil, nil)
 	link := controller.FormatAsRelativeLink(
 		httprouter.Param{Key: channelIDPathParamKey, Value: "ch1"},
 		httprouter.Param{Key: consumerIDPathParamKey, Value: "c1"},
@@ -66,7 +66,7 @@ func TestDLQPurgeDelete(t *testing.T) {
 		t.Parallel()
 		mockDJRepo := new(storagemocks.DeliveryJobRepository)
 		mockSummaryRepo := new(storagemocks.DLQSummaryRepository)
-		controller := NewDLQPurgeController(channelRepo, consumerRepo, mockDJRepo, mockSummaryRepo, newMockBrokerConfig(), dlqDeleteMetrics)
+		controller := NewDLQPurgeController(channelRepo, consumerRepo, mockDJRepo, mockSummaryRepo, newMockBrokerConfig(), dlqDeleteMetrics, nil)
 		mockDJRepo.On("DeleteDeadJobsForConsumer", mock.AnythingOfType("*data.Consumer"), uint(5)).Return(int64(3), nil)
 		mockSummaryRepo.On("DecrementCount", mock.AnythingOfType("string"), int64(3)).Return(nil)
 		testRouter := createTestRouter(controller)
@@ -86,7 +86,7 @@ func TestDLQPurgeDelete(t *testing.T) {
 		t.Parallel()
 		mockDJRepo := new(storagemocks.DeliveryJobRepository)
 		mockSummaryRepo := new(storagemocks.DLQSummaryRepository)
-		controller := NewDLQPurgeController(channelRepo, consumerRepo, mockDJRepo, mockSummaryRepo, newMockBrokerConfig(), dlqDeleteMetrics)
+		controller := NewDLQPurgeController(channelRepo, consumerRepo, mockDJRepo, mockSummaryRepo, newMockBrokerConfig(), dlqDeleteMetrics, nil)
 		mockDJRepo.On("DeleteDeadJobsForConsumer", mock.AnythingOfType("*data.Consumer"), uint(5)).Return(int64(0), nil)
 		testRouter := createTestRouter(controller)
 		req, _ := http.NewRequest(http.MethodDelete, baseURL, nil)
@@ -103,7 +103,7 @@ func TestDLQPurgeDelete(t *testing.T) {
 
 	t.Run("WrongChannelToken", func(t *testing.T) {
 		t.Parallel()
-		controller := NewDLQPurgeController(channelRepo, consumerRepo, nil, nil, nil, nil)
+		controller := NewDLQPurgeController(channelRepo, consumerRepo, nil, nil, nil, nil, nil)
 		testRouter := createTestRouter(controller)
 		req, _ := http.NewRequest(http.MethodDelete, baseURL, nil)
 		req.Header.Set(headerChannelToken, "wrong-token")
@@ -115,7 +115,7 @@ func TestDLQPurgeDelete(t *testing.T) {
 
 	t.Run("WrongConsumerToken", func(t *testing.T) {
 		t.Parallel()
-		controller := NewDLQPurgeController(channelRepo, consumerRepo, nil, nil, nil, nil)
+		controller := NewDLQPurgeController(channelRepo, consumerRepo, nil, nil, nil, nil, nil)
 		testRouter := createTestRouter(controller)
 		req, _ := http.NewRequest(http.MethodDelete, baseURL, nil)
 		req.Header.Set(headerChannelToken, dlqDeleteChannel.Token)
@@ -127,7 +127,7 @@ func TestDLQPurgeDelete(t *testing.T) {
 
 	t.Run("ChannelNotFound", func(t *testing.T) {
 		t.Parallel()
-		controller := NewDLQPurgeController(channelRepo, consumerRepo, nil, nil, nil, nil)
+		controller := NewDLQPurgeController(channelRepo, consumerRepo, nil, nil, nil, nil, nil)
 		testRouter := createTestRouter(controller)
 		req, _ := http.NewRequest(http.MethodDelete, "/channel/nonexistent/consumer/"+consumerID+"/dlq", nil)
 		req.Header.Set(headerChannelToken, dlqDeleteChannel.Token)
@@ -139,7 +139,7 @@ func TestDLQPurgeDelete(t *testing.T) {
 	t.Run("DeleteError", func(t *testing.T) {
 		t.Parallel()
 		mockDJRepo := new(storagemocks.DeliveryJobRepository)
-		controller := NewDLQPurgeController(channelRepo, consumerRepo, mockDJRepo, nil, newMockBrokerConfig(), nil)
+		controller := NewDLQPurgeController(channelRepo, consumerRepo, mockDJRepo, nil, newMockBrokerConfig(), nil, nil)
 		mockDJRepo.On("DeleteDeadJobsForConsumer", mock.AnythingOfType("*data.Consumer"), uint(5)).Return(int64(0), errors.New("db error"))
 		testRouter := createTestRouter(controller)
 		req, _ := http.NewRequest(http.MethodDelete, baseURL, nil)
@@ -153,12 +153,12 @@ func TestDLQPurgeDelete(t *testing.T) {
 }
 
 func TestDeadJobDeleteControllerGetPath(t *testing.T) {
-	controller := NewDeadJobDeleteController(nil, nil, nil, nil, nil, nil)
+	controller := NewDeadJobDeleteController(nil, nil, nil, nil, nil, nil, nil)
 	assert.Equal(t, "/channel/:channelId/consumer/:consumerId/job/:jobId", controller.GetPath())
 }
 
 func TestDeadJobDeleteControllerFormatAsRelativeLink(t *testing.T) {
-	controller := NewDeadJobDeleteController(nil, nil, nil, nil, nil, nil)
+	controller := NewDeadJobDeleteController(nil, nil, nil, nil, nil, nil, nil)
 	link := controller.FormatAsRelativeLink(
 		httprouter.Param{Key: channelIDPathParamKey, Value: "ch1"},
 		httprouter.Param{Key: consumerIDPathParamKey, Value: "c1"},
@@ -175,7 +175,7 @@ func TestDeadJobDelete(t *testing.T) {
 		t.Parallel()
 		mockDJRepo := new(storagemocks.DeliveryJobRepository)
 		mockSummaryRepo := new(storagemocks.DLQSummaryRepository)
-		controller := NewDeadJobDeleteController(channelRepo, consumerRepo, mockDJRepo, mockSummaryRepo, newMockBrokerConfig(), dlqDeleteMetrics)
+		controller := NewDeadJobDeleteController(channelRepo, consumerRepo, mockDJRepo, mockSummaryRepo, newMockBrokerConfig(), dlqDeleteMetrics, nil)
 		job := &data.DeliveryJob{Status: data.JobDead}
 		job.Listener = &data.Consumer{ConsumerID: consumerID}
 		mockDJRepo.On("GetByID", "job-1").Return(job, nil)
@@ -194,7 +194,7 @@ func TestDeadJobDelete(t *testing.T) {
 	t.Run("JobNotFound", func(t *testing.T) {
 		t.Parallel()
 		mockDJRepo := new(storagemocks.DeliveryJobRepository)
-		controller := NewDeadJobDeleteController(channelRepo, consumerRepo, mockDJRepo, nil, newMockBrokerConfig(), nil)
+		controller := NewDeadJobDeleteController(channelRepo, consumerRepo, mockDJRepo, nil, newMockBrokerConfig(), nil, nil)
 		mockDJRepo.On("GetByID", "nonexistent").Return(nil, errors.New("not found"))
 		testRouter := createTestRouter(controller)
 		req, _ := http.NewRequest(http.MethodDelete, "/channel/"+channelID+"/consumer/"+consumerID+"/job/nonexistent", nil)
@@ -209,7 +209,7 @@ func TestDeadJobDelete(t *testing.T) {
 	t.Run("JobNotDead", func(t *testing.T) {
 		t.Parallel()
 		mockDJRepo := new(storagemocks.DeliveryJobRepository)
-		controller := NewDeadJobDeleteController(channelRepo, consumerRepo, mockDJRepo, nil, newMockBrokerConfig(), nil)
+		controller := NewDeadJobDeleteController(channelRepo, consumerRepo, mockDJRepo, nil, newMockBrokerConfig(), nil, nil)
 		job := &data.DeliveryJob{Status: data.JobQueued}
 		job.Listener = &data.Consumer{ConsumerID: consumerID}
 		mockDJRepo.On("GetByID", "job-queued").Return(job, nil)
@@ -226,7 +226,7 @@ func TestDeadJobDelete(t *testing.T) {
 	t.Run("WrongConsumer", func(t *testing.T) {
 		t.Parallel()
 		mockDJRepo := new(storagemocks.DeliveryJobRepository)
-		controller := NewDeadJobDeleteController(channelRepo, consumerRepo, mockDJRepo, nil, newMockBrokerConfig(), nil)
+		controller := NewDeadJobDeleteController(channelRepo, consumerRepo, mockDJRepo, nil, newMockBrokerConfig(), nil, nil)
 		job := &data.DeliveryJob{Status: data.JobDead}
 		job.Listener = &data.Consumer{ConsumerID: "other-consumer"}
 		mockDJRepo.On("GetByID", "job-other").Return(job, nil)
@@ -243,7 +243,7 @@ func TestDeadJobDelete(t *testing.T) {
 	t.Run("DeleteReturnsZeroRows", func(t *testing.T) {
 		t.Parallel()
 		mockDJRepo := new(storagemocks.DeliveryJobRepository)
-		controller := NewDeadJobDeleteController(channelRepo, consumerRepo, mockDJRepo, nil, newMockBrokerConfig(), nil)
+		controller := NewDeadJobDeleteController(channelRepo, consumerRepo, mockDJRepo, nil, newMockBrokerConfig(), nil, nil)
 		job := &data.DeliveryJob{Status: data.JobDead}
 		job.Listener = &data.Consumer{ConsumerID: consumerID}
 		mockDJRepo.On("GetByID", "job-retry").Return(job, nil)
@@ -260,7 +260,7 @@ func TestDeadJobDelete(t *testing.T) {
 
 	t.Run("WrongChannelToken", func(t *testing.T) {
 		t.Parallel()
-		controller := NewDeadJobDeleteController(channelRepo, consumerRepo, nil, nil, nil, nil)
+		controller := NewDeadJobDeleteController(channelRepo, consumerRepo, nil, nil, nil, nil, nil)
 		testRouter := createTestRouter(controller)
 		req, _ := http.NewRequest(http.MethodDelete, "/channel/"+channelID+"/consumer/"+consumerID+"/job/j1", nil)
 		req.Header.Set(headerChannelToken, "wrong-token")
@@ -273,7 +273,7 @@ func TestDeadJobDelete(t *testing.T) {
 	t.Run("DeleteError", func(t *testing.T) {
 		t.Parallel()
 		mockDJRepo := new(storagemocks.DeliveryJobRepository)
-		controller := NewDeadJobDeleteController(channelRepo, consumerRepo, mockDJRepo, nil, newMockBrokerConfig(), nil)
+		controller := NewDeadJobDeleteController(channelRepo, consumerRepo, mockDJRepo, nil, newMockBrokerConfig(), nil, nil)
 		job := &data.DeliveryJob{Status: data.JobDead}
 		job.Listener = &data.Consumer{ConsumerID: consumerID}
 		mockDJRepo.On("GetByID", "job-err").Return(job, nil)

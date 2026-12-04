@@ -74,6 +74,7 @@ handoff-local-fallback=false
 	assert.Nil(t, err)
 	assert.Equal(t, "secret-admin-token", config.GetAdminToken())
 	assert.True(t, config.IsAdminTokenConfigured())
+	assert.False(t, config.IsAdminTokenRequiredForManagement(), "setting the admin token alone must not enforce management")
 	assert.Equal(t, 10*time.Second, config.GetRegistryRefreshInterval())
 	assert.Equal(t, 3*time.Second, config.GetDrainInterval())
 	assert.Equal(t, 200, config.GetDrainPageSize())
@@ -125,6 +126,24 @@ handoff-high-water-mark=-1
 func TestDispatchPauseConfigHandoffLeaseMinimum(t *testing.T) {
 	config := &Config{HandoffLeaseSeconds: 1, RationalDelay: 2 * time.Second}
 	assert.Equal(t, 10*time.Second, config.GetHandoffLease(), "lease is never shorter than five rational delays")
+}
+
+func TestDispatchPauseConfigAdminTokenRequiredForManagement(t *testing.T) {
+	config, err := GetConfigurationFromParseConfig(loadTestConfiguration(`[dispatch-pause]
+admin-token=secret-admin-token
+admin-token-required-for-management=true
+`))
+	assert.Nil(t, err)
+	assert.True(t, config.IsAdminTokenRequiredForManagement())
+
+	_, err = GetConfigurationFromParseConfig(loadTestConfiguration(`[dispatch-pause]
+admin-token-required-for-management=true
+`))
+	assert.EqualError(t, err, "dispatch-pause: admin-token-required-for-management needs admin-token to be set")
+
+	defaults, err := GetConfigurationFromParseConfig(loadTestConfiguration(""))
+	assert.Nil(t, err)
+	assert.False(t, defaults.IsAdminTokenRequiredForManagement())
 }
 
 func TestDispatchPauseConfigAdminTokenNeverSerialized(t *testing.T) {

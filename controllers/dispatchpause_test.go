@@ -322,7 +322,7 @@ func TestConsumerControllerDispatchPaused(t *testing.T) {
 	registry := new(dispatchermocks.PauseRegistry)
 	registry.On("IsEffectivelyPaused", fixture.push.ID.String()).Return(true)
 	registry.On("IsEffectivelyPaused", fixture.pull.ID.String()).Return(false)
-	controller := NewConsumerControllerWithPauseRegistry(channelRepo, consumerRepo, getDLQControllerWithMockedRepo(), registry)
+	controller := NewConsumerControllerWithPauseRegistry(channelRepo, consumerRepo, getDLQControllerWithMockedRepo(), registry, nil)
 	get := func(controller *ConsumerController, consumer *data.Consumer) ConsumerModel {
 		req, _ := http.NewRequest(http.MethodGet, controller.FormatAsRelativeLink(
 			httprouter.Param{Key: channelIDPathParamKey, Value: fixture.channel.ChannelID},
@@ -419,7 +419,7 @@ func TestJobControllerPauseBehavior(t *testing.T) {
 		req.Header.Set(headerChannelToken, fixture.channel.Token)
 		req.Header.Set(headerConsumerToken, fixture.pull.Token)
 		assert.Equal(t, http.StatusBadRequest, serve(requeueController, req).Code)
-		deleteController := NewDeadJobDeleteController(channelRepo, consumerRepo, djRepo, new(storagemocks.DLQSummaryRepository), newMockBrokerConfig(), dlqDeleteMetrics)
+		deleteController := NewDeadJobDeleteController(channelRepo, consumerRepo, djRepo, new(storagemocks.DLQSummaryRepository), newMockBrokerConfig(), dlqDeleteMetrics, nil)
 		req = jobRequest(t, http.MethodDelete, fixture, fixture.pull, job, "")
 		assert.Equal(t, http.StatusNotFound, serve(deleteController, req).Code)
 	})
@@ -455,7 +455,7 @@ func TestJobsControllerQueuedJobsWhilePaused(t *testing.T) {
 func TestRouterRegistersDispatchPauseRoutes(t *testing.T) {
 	assert.NotPanics(t, func() {
 		NewRouter(&Controllers{
-			StatusController: NewStatusController(new(storagemocks.AppRepository)), ProducersController: &ProducersController{}, ProducerController: &ProducerController{},
+			StatusController: NewStatusController(new(storagemocks.AppRepository), nil), ProducersController: &ProducersController{}, ProducerController: &ProducerController{},
 			ChannelController: &ChannelController{}, ConsumerController: &ConsumerController{}, JobsController: &JobsController{}, JobController: &JobController{},
 			DLQController: &DLQController{}, JobRequeueController: &JobRequeueController{}, DLQPurgeController: &DLQPurgeController{},
 			DeadJobDeleteController: &DeadJobDeleteController{}, InternalJobEnqueueController: &InternalJobEnqueueController{},

@@ -42,6 +42,9 @@ type DispatchPauseConfig interface {
 	GetAdminToken() string
 	// IsAdminTokenConfigured returns true if an admin token is set; global and internal endpoints are disabled otherwise
 	IsAdminTokenConfigured() bool
+	// IsAdminTokenRequiredForManagement returns true if channel, producer and consumer management and destructive job
+	// endpoints require the admin token (and responses omit tokens without it); always false without an admin token
+	IsAdminTokenRequiredForManagement() bool
 	// GetRegistryRefreshInterval returns how often each node refreshes its pause snapshot
 	GetRegistryRefreshInterval() time.Duration
 	// GetDrainInterval returns the interval between drainer runs
@@ -74,6 +77,11 @@ func (config *Config) GetAdminToken() string {
 // IsAdminTokenConfigured returns true if an admin token is set
 func (config *Config) IsAdminTokenConfigured() bool {
 	return len(config.DispatchPauseAdminToken) > 0
+}
+
+// IsAdminTokenRequiredForManagement returns true if admin-token-required-for-management is on and an admin token is set
+func (config *Config) IsAdminTokenRequiredForManagement() bool {
+	return config.AdminTokenGuardsManagement && config.IsAdminTokenConfigured()
 }
 
 func secondsOrDefault(value, defaultValue uint) time.Duration {
@@ -180,6 +188,7 @@ func setupDispatchPauseConfiguration(cfg *ini.File, configuration *Config) {
 		return
 	}
 	configuration.DispatchPauseAdminToken = section.Key("admin-token").MustString("")
+	configuration.AdminTokenGuardsManagement = section.Key("admin-token-required-for-management").MustBool(false)
 	configuration.RegistryRefreshIntervalSeconds = boundedUint(section, "registry-refresh-interval-seconds", DefaultRegistryRefreshIntervalSeconds, 1, 300)
 	configuration.DrainIntervalSeconds = boundedUint(section, "drain-interval-seconds", DefaultDrainIntervalSeconds, 1, 60)
 	configuration.DrainPageSize = boundedUint(section, "drain-page-size", DefaultDrainPageSize, 1, 500)
