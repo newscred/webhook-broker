@@ -33,3 +33,16 @@ broker:
       remote-export-url=s3://example-bucket
       max-archive-file-size-in-mb=10
 ```
+
+## Admin Token
+
+`broker.dispatchPause.adminToken` sets `[dispatch-pause] admin-token` (header `X-Broker-Admin-Token`), which the global pause endpoints and HTTP hand-off need. `broker.dispatchPause.adminTokenRequiredForManagement: true` additionally requires it for channel, producer and consumer management, consumer purge and DLQ deletes, and blanks tokens in `GET` responses without it. Both need broker v0.3.0 or later; older brokers ignore the section. See the [configuration documentation](https://github.com/newscred/webhook-broker/tree/main/docs/configuration.md#section---dispatch-pause-dispatch-pause).
+
+```yaml
+broker:
+  dispatchPause:
+    adminToken: "a-long-random-secret"
+    adminTokenRequiredForManagement: false  # turn on only once every management client sends the header
+```
+
+Use a hex or alphanumeric token (e.g. `openssl rand -hex 32`): the config is INI, where `#` or `;` can start a comment. The token is rendered into the ConfigMap, as `broker.mysqlConnection` is. Changing it changes the ConfigMap, which stops the broker process under the default `configFileWatchMode: stop`; with `image.pullPolicy: Always` and no `image.tag`, the restarted container pulls the image tagged with this chart's `appVersion`.

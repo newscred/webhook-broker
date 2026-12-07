@@ -37,6 +37,14 @@ broker:
   serverReadTimeout: 240
   serverWriteTimeout: 240
   rationalDelay: 2
+  # [dispatch-pause] section, see docs/configuration.md. Unknown to brokers older than v0.3.0, which ignore it.
+  dispatchPause:
+    # Shared secret (X-Broker-Admin-Token) for global pause and HTTP hand-off. Empty disables both. Rendered into the
+    # ConfigMap, like mysqlConnection.
+    adminToken: ""
+    # true also requires adminToken for channel/producer/consumer management, consumer purge and DLQ deletes, and blanks
+    # tokens in GET responses without it. Needs adminToken. Make every management client send the header first.
+    adminTokenRequiredForManagement: false
   dbPruning:
     enabled: false
     cronSchedule: "*/5 * * * *"
