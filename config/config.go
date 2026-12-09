@@ -144,6 +144,7 @@ type Config struct {
 	AuthExemptPaths               string
 	// Dispatch pause configuration; the admin token is a secret and is never serialized (the config is logged at startup)
 	DispatchPauseAdminToken        string `json:"-"`
+	AdminTokenGuardsManagement     bool
 	RegistryRefreshIntervalSeconds uint
 	DrainIntervalSeconds           uint
 	DrainPageSize                  uint
@@ -408,6 +409,9 @@ func GetConfigurationFromParseConfig(cfg *ini.File) (*Config, error) {
 }
 
 func validateConfigurationState(configuration *Config) error {
+	if configuration.AdminTokenGuardsManagement && len(configuration.DispatchPauseAdminToken) == 0 {
+		return errors.New("dispatch-pause: admin-token-required-for-management needs admin-token to be set")
+	}
 	// Validate gateway auth configuration first (before port/DB checks)
 	if configuration.GatewayAuthMode == "hmac" {
 		if len(configuration.HMACSharedSecret) == 0 {

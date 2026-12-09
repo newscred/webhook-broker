@@ -464,7 +464,7 @@ func main() {
 	consumerHostName = getEnvOrDefault("CONSUMER_HOST", defaultConsumerHostName)
 	brokerBaseURL = getEnvOrDefault("BROKER_BASE_URL", defaultBrokerBaseURL)
 	hmacBrokerBaseURL = getEnvOrDefault("HMAC_BROKER_BASE_URL", defaultHMACBrokerBaseURL)
-	client = &http.Client{Timeout: 2 * time.Second}
+	client = &http.Client{Timeout: 2 * time.Second, Transport: &adminTokenTransport{base: http.DefaultTransport}}
 	http.DefaultTransport.(*http.Transport).MaxIdleConnsPerHost = concurrentPushWorkers
 	port := findPort()
 	if port == 0 {
@@ -499,6 +499,9 @@ func main() {
 	case "consumer-purge":
 		testConsumerPurge()
 		return
+	case "admin-auth":
+		testAdminTokenEnforcement()
+		return
 	}
 	testConsumerTypeCreation(portString)
 	resetHandlers()
@@ -517,6 +520,8 @@ func main() {
 	testDispatchPause()
 	resetHandlers()
 	testConsumerPurge()
+	resetHandlers()
+	testAdminTokenEnforcement()
 	resetHandlers()
 	testHMACAuth()
 }

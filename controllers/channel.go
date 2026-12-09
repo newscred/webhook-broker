@@ -21,6 +21,7 @@ type ChannelController struct {
 	MessagesEndpoint       EndpointController
 	BroadcastEndpoint      EndpointController
 	MessagesStatusEndpoint EndpointController
+	AdminAuth              *AdminAuth
 }
 
 // ChannelModel represents the Channel data
@@ -36,11 +37,16 @@ type ChannelModel struct {
 func (channelController *ChannelController) Get(w http.ResponseWriter, r *http.Request, param httprouter.Params) {
 	channelID := param.ByName(channelIDPathParamKey)
 	channelModel, err := channelController.ChannelRepo.Get(channelID)
-	writeGetResult(err, writeNotFound, w, channelController.getChannelModel(channelModel))
+	model := channelController.getChannelModel(channelModel)
+	channelController.AdminAuth.redactStakeholder(r, &model.MsgStakeholder)
+	writeGetResult(err, writeNotFound, w, model)
 }
 
 // Put implements the /channel/:prodId PUT endpoint
 func (channelController *ChannelController) Put(w http.ResponseWriter, r *http.Request, param httprouter.Params) {
+	if !channelController.AdminAuth.Allow(w, r) {
+		return
+	}
 	validRequest := checkFormContentType(r, w)
 	channelID := param.ByName(channelIDPathParamKey)
 	channelModel, err := channelController.ChannelRepo.Get(channelID)
@@ -108,8 +114,8 @@ func (channelsController *ChannelsController) FormatAsRelativeLink(params ...htt
 }
 
 // NewChannelController initialize new channels controller
-func NewChannelController(consumersController *ConsumersController, messagesController *MessagesController, broadcastController *BroadcastController, messagesStatusController *MessagesStatusController, channelRepo storage.ChannelRepository) *ChannelController {
-	return &ChannelController{ChannelRepo: channelRepo, ConsumersEndpoint: consumersController, MessagesEndpoint: messagesController, BroadcastEndpoint: broadcastController, MessagesStatusEndpoint: messagesStatusController}
+func NewChannelController(consumersController *ConsumersController, messagesController *MessagesController, broadcastController *BroadcastController, messagesStatusController *MessagesStatusController, channelRepo storage.ChannelRepository, adminAuth *AdminAuth) *ChannelController {
+	return &ChannelController{ChannelRepo: channelRepo, ConsumersEndpoint: consumersController, MessagesEndpoint: messagesController, BroadcastEndpoint: broadcastController, MessagesStatusEndpoint: messagesStatusController, AdminAuth: adminAuth}
 }
 
 // NewChannelsController initialize new channels controller

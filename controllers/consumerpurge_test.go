@@ -17,7 +17,7 @@ import (
 )
 
 func TestConsumerPurgeControllerGetPath(t *testing.T) {
-	controller := NewConsumerPurgeController(nil, nil, nil, nil, nil, nil)
+	controller := NewConsumerPurgeController(nil, nil, nil, nil, nil, nil, nil)
 	assert.Equal(t, "/channel/:channelId/consumer/:consumerId/purge", controller.GetPath())
 	link := controller.FormatAsRelativeLink(
 		httprouter.Param{Key: channelIDPathParamKey, Value: "ch1"},
@@ -41,7 +41,7 @@ func TestConsumerPurgePost(t *testing.T) {
 	}
 	setup := func() (*ConsumerPurgeController, mocks) {
 		m := mocks{new(storagemocks.DispatchPauseRepository), new(storagemocks.DeliveryJobRepository), new(storagemocks.DLQSummaryRepository)}
-		return NewConsumerPurgeController(channelRepo, consumerRepo, m.pause, m.djRepo, m.summary, dispatcher.NewMetricsContainer()), m
+		return NewConsumerPurgeController(channelRepo, consumerRepo, m.pause, m.djRepo, m.summary, dispatcher.NewMetricsContainer(), nil), m
 	}
 	paused := &data.DispatchPause{Scope: dlqDeleteConsumer.ID.String(), ConsumerID: dlqDeleteConsumer.ID.String()}
 

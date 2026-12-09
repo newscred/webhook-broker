@@ -2,7 +2,6 @@ package controllers
 
 import (
 	"errors"
-	"fmt"
 	"io"
 	"math"
 	"net/http"
@@ -172,7 +171,7 @@ func (broadcastController *BroadcastController) getChannelAndProducerWithValidat
 		writeNotFound(w)
 		valid = false
 	} else if channel.Token != channelToken {
-		logger.Error().Msg(fmt.Sprintf("channel token did not match: %s vs %s", channel.Token, channelToken))
+		logger.Error().Str("channelId", channelID).Msg("channel token did not match")
 		writeStatus(w, http.StatusForbidden, errChannelTokenNotMatching)
 		valid = false
 	} else if producer, err = broadcastController.ProducerRepository.Get(producerID); err != nil {
@@ -180,7 +179,7 @@ func (broadcastController *BroadcastController) getChannelAndProducerWithValidat
 		writeStatus(w, http.StatusUnauthorized, errProducerDoesNotExist)
 		valid = false
 	} else if producer.Token != producerToken {
-		logger.Error().Msg(fmt.Sprintf("producer token did not match: %s vs %s", producer.Token, producerToken))
+		logger.Error().Str("channelId", channelID).Str("producerId", producerID).Msg("producer token did not match")
 		writeStatus(w, http.StatusForbidden, errProducerTokenNotMatching)
 		valid = false
 	}

@@ -29,6 +29,7 @@ type DLQPurgeController struct {
 	DLQSummaryRepo  storage.DLQSummaryRepository
 	BrokerConfig    config.BrokerConfig
 	Metrics         *dispatcher.MetricsContainer
+	AdminAuth       *AdminAuth
 }
 
 // NewDLQPurgeController creates a new DLQ purge controller
@@ -39,6 +40,7 @@ func NewDLQPurgeController(
 	dlqSummaryRepo storage.DLQSummaryRepository,
 	brokerConfig config.BrokerConfig,
 	metrics *dispatcher.MetricsContainer,
+	adminAuth *AdminAuth,
 ) *DLQPurgeController {
 	return &DLQPurgeController{
 		ChannelRepo:     channelRepo,
@@ -47,6 +49,7 @@ func NewDLQPurgeController(
 		DLQSummaryRepo:  dlqSummaryRepo,
 		BrokerConfig:    brokerConfig,
 		Metrics:         metrics,
+		AdminAuth:       adminAuth,
 	}
 }
 
@@ -62,6 +65,9 @@ func (controller *DLQPurgeController) FormatAsRelativeLink(params ...httprouter.
 
 // Delete implements DELETE /channel/:channelId/consumer/:consumerId/dlq
 func (controller *DLQPurgeController) Delete(w http.ResponseWriter, r *http.Request, params httprouter.Params) {
+	if !controller.AdminAuth.Allow(w, r) {
+		return
+	}
 	consumer, valid := getChannelConsumerWithAuth(w, r, params, controller.ChannelRepo, controller.ConsumerRepo)
 	if !valid {
 		return
@@ -89,6 +95,7 @@ type DeadJobDeleteController struct {
 	DLQSummaryRepo  storage.DLQSummaryRepository
 	BrokerConfig    config.BrokerConfig
 	Metrics         *dispatcher.MetricsContainer
+	AdminAuth       *AdminAuth
 }
 
 // NewDeadJobDeleteController creates a new dead job delete controller
@@ -99,6 +106,7 @@ func NewDeadJobDeleteController(
 	dlqSummaryRepo storage.DLQSummaryRepository,
 	brokerConfig config.BrokerConfig,
 	metrics *dispatcher.MetricsContainer,
+	adminAuth *AdminAuth,
 ) *DeadJobDeleteController {
 	return &DeadJobDeleteController{
 		ChannelRepo:     channelRepo,
@@ -107,6 +115,7 @@ func NewDeadJobDeleteController(
 		DLQSummaryRepo:  dlqSummaryRepo,
 		BrokerConfig:    brokerConfig,
 		Metrics:         metrics,
+		AdminAuth:       adminAuth,
 	}
 }
 
@@ -122,6 +131,9 @@ func (controller *DeadJobDeleteController) FormatAsRelativeLink(params ...httpro
 
 // Delete implements DELETE /channel/:channelId/consumer/:consumerId/job/:jobId
 func (controller *DeadJobDeleteController) Delete(w http.ResponseWriter, r *http.Request, params httprouter.Params) {
+	if !controller.AdminAuth.Allow(w, r) {
+		return
+	}
 	logger := hlog.FromRequest(r)
 	consumer, valid := getChannelConsumerWithAuth(w, r, params, controller.ChannelRepo, controller.ConsumerRepo)
 	if !valid {

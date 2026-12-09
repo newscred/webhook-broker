@@ -128,11 +128,12 @@ good, discarding its undelivered jobs:
 
    ```bash
    curl -X POST "$BROKER/channel/$CHANNEL/consumer/$CONSUMER/purge" \
-     -H "X-Broker-Channel-Token: $CHANNEL_TOKEN" -H "X-Broker-Consumer-Token: $CONSUMER_TOKEN"
+     -H "X-Broker-Channel-Token: $CHANNEL_TOKEN" -H "X-Broker-Consumer-Token: $CONSUMER_TOKEN" \
+     -H "X-Broker-Admin-Token: $ADMIN_TOKEN"   # required once admin-token-required-for-management is on
    # {"deletedCount": 1234}
    ```
 
-3. Delete the consumer (`If-Unmodified-Since` as usual). The pause row goes with it. If a message arrived after the
+3. Delete the consumer (`If-Unmodified-Since` as usual, plus `X-Broker-Admin-Token` once `admin-token-required-for-management` is on). The pause row goes with it. If a message arrived after the
    purge, the delete returns `409` again: purge once more and retry.
 
 ## Rollback

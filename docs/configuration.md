@@ -143,7 +143,8 @@ This section configures pausing delivery per consumer or for the whole broker wh
 
 | Name | Default Value | Description |
 |---|---|---|
-| `admin-token` | _(empty)_ | Shared secret (`X-Broker-Admin-Token`) for the global pause endpoints and the internal hand-off endpoint. Empty disables both: global endpoints return 404 and drained jobs are enqueued on the draining node. Never logged. |
+| `admin-token` | _(empty)_ | Shared secret (`X-Broker-Admin-Token`). It is required by the global pause endpoints and the internal hand-off endpoint, which are disabled while it is empty (global endpoints return 404 and drained jobs are enqueued on the draining node). With `admin-token-required-for-management` it also guards broker management. Never logged. |
+| `admin-token-required-for-management` | `false` | `true` requires `admin-token` to create, update or delete channels, producers and consumers, and for consumer purge, DLQ purge and dead-job delete (401 without it); `GET` responses and `/_status` then omit channel, producer and consumer tokens unless the request carries it. Needs `admin-token` (startup error otherwise). While `false` those endpoints stay open as before and the broker logs a warning at startup. It is separate from `admin-token` so that setting the token for dispatch pause does not lock out management clients; before turning it on, make every management client (e.g. configuration management) send `X-Broker-Admin-Token`. |
 | `registry-refresh-interval-seconds` | `5` | How often each node refreshes its in-memory pause snapshot (1–300). Hand-outs are always checked in the database, so a pause takes effect immediately; this only bounds wasted work on stale nodes. |
 | `drain-interval-seconds` | `1` | Interval between drainer runs (1–60). |
 | `drain-page-size` | `50` | Maximum parked jobs moved back per drain page, in one transaction (1–500). |

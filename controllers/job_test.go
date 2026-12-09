@@ -351,7 +351,7 @@ func TestJobsControllerGet_Error(t *testing.T) {
 
 func getJobController() *JobController {
 	return NewJobController(getMessageController(), getNewChannelController(channelRepo),
-		NewProducerController(producerRepo), getNewConsumerController(consumerRepo),
+		NewProducerController(producerRepo, nil), getNewConsumerController(consumerRepo),
 		channelRepo, consumerRepo, deliveryJobRepo, storage.NewDispatchPauseRepository(db))
 }
 
