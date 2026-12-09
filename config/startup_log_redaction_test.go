@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"reflect"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -77,6 +78,55 @@ func TestSeedDataValueStillCarriesTokens(t *testing.T) {
 	value, err := seedData.Value()
 	assert.NoError(t, err)
 	assert.Contains(t, string(value.([]byte)), "producer-token-secret", "SeedData persisted to the DB must keep its tokens")
+}
+
+func TestLogSafeCopyMasksRetriggerEndpointCredentials(t *testing.T) {
+	config := &Config{RetriggerBaseEndpoint: "http://user:retrigger-pass-secret@lb.example.com/"}
+
+	encoded, err := json.Marshal(config.LogSafeCopy())
+	assert.NoError(t, err)
+	assert.NotContains(t, string(encoded), "retrigger-pass-secret")
+	assert.Contains(t, string(encoded), "lb.example.com")
+	assert.Contains(t, config.RetriggerBaseEndpoint, "retrigger-pass-secret", "original config must be untouched")
+
+	bad := &Config{RetriggerBaseEndpoint: "http://user:bad-pass-secret@lb:notaport/"}
+	encoded, err = json.Marshal(bad.LogSafeCopy())
+	assert.NoError(t, err)
+	assert.NotContains(t, string(encoded), "bad-pass-secret")
+}
+
+// Every Config field that is serialized into the startup log must be on this
+// allowlist, so adding a field forces a decision on whether it can hold a secret.
+func TestConfigSerializedFieldsAreAllowlisted(t *testing.T) {
+	allowed := map[string]bool{}
+	for _, name := range []string{
+		"DBDialect", "DBConnectionMaxIdleTime", "DBConnectionMaxLifetime", "DBMaxIdleConnections", "DBMaxOpenConnections",
+		"HTTPListeningAddr", "HTTPReadTimeout", "HTTPWriteTimeout",
+		"LogFilename", "MaxFileSize", "MaxBackups", "MaxAge", "CompressBackupsEnabled",
+		"TokenRequestHeaderName", "UserAgent", "ConnectionTimeout", "MaxMessageQueueSize", "MaxWorkers",
+		"PriorityDispatcherEnabled", "RecoveryWorkersEnabled", "RetriggerBaseEndpoint", "MaxRetry", "RationalDelay",
+		"RetryBackoffDelays", "LogLevel", "ExportPath", "ExportNodeName", "MessageRetentionDays",
+		"RemoteExportDestination", "RemoteExportURL", "RemoteFilePrefix", "MaxArchiveFileSizeInMB",
+		"SchedulerIntervalMs", "MinScheduleDelayMinutes", "SchedulerBatchSize",
+		"DLQSummaryUpdateIntervalSeconds", "GatewayAuthMode",
+		"DefaultConsumerMaxConcurrency", "ConsumerMaxConcurrencyOverrides", "HMACTimestampToleranceSeconds", "AuthExemptPaths",
+		"RegistryRefreshIntervalSeconds", "DrainIntervalSeconds", "DrainPageSize", "HandoffMode", "HandoffLeaseSeconds",
+		"HandoffTimeoutSeconds", "HandoffMaxAttempts", "HandoffConcurrency", "HandoffHighWaterMark", "HandoffLocalFallbackDisabled",
+	} {
+		allowed[name] = true
+	}
+	typ := reflect.TypeOf(Config{})
+	for name := range allowed {
+		_, exists := typ.FieldByName(name)
+		assert.True(t, exists, "allowlist entry %s is not a Config field; remove it", name)
+	}
+	for i := 0; i < typ.NumField(); i++ {
+		field := typ.Field(i)
+		if field.Tag.Get("json") == "-" || !field.IsExported() {
+			continue
+		}
+		assert.True(t, allowed[field.Name], "Config.%s is serialized into the startup log: confirm it holds no secret, then add it to the allowlist (or tag it json:\"-\")", field.Name)
+	}
 }
 
 // Generated with assistance from Claude AI

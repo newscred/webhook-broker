@@ -284,6 +284,21 @@ func (config *Config) IsPriorityDispatcherEnabled() bool {
 	return config.PriorityDispatcherEnabled
 }
 
+// LogSafeCopy returns a shallow copy of the configuration that is safe to serialize into logs:
+// credentials embedded in RetriggerBaseEndpoint are masked.
+func (config *Config) LogSafeCopy() *Config {
+	safe := *config
+	if safe.RetriggerBaseEndpoint != "" {
+		if parsed, err := url.Parse(safe.RetriggerBaseEndpoint); err == nil {
+			safe.RetriggerBaseEndpoint = parsed.Redacted()
+		} else {
+			// parse errors can echo the raw value
+			safe.RetriggerBaseEndpoint = "<unparseable>"
+		}
+	}
+	return &safe
+}
+
 // GetRetriggerBaseEndpoint returns the URL to the load balanced endpoint for the broker for retriggering jobs
 func (config *Config) GetRetriggerBaseEndpoint() string {
 	return config.RetriggerBaseEndpoint
