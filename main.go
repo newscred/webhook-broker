@@ -276,7 +276,7 @@ func startWebhookBroker(inConfig *config.CLIConfig) {
 			exit(4)
 		}
 		var buf bytes.Buffer
-		json.NewEncoder(&buf).Encode(httpServiceContainer.Configuration)
+		json.NewEncoder(&buf).Encode(httpServiceContainer.Configuration.LogSafeCopy())
 		log.Print("Configuration in Use : " + buf.String())
 		// Setup Log Output
 		setupLogger(httpServiceContainer.Configuration)
