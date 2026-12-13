@@ -3,6 +3,7 @@ package prune
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -13,21 +14,34 @@ import (
 	"gocloud.dev/blob"
 )
 
+// ArchiveDirector fans archive writes out to the local and (optional) remote archive managers.
 type ArchiveDirector struct {
 	LocalArchiveManager  *ArchiveWriteManager
 	RemoteArchiveManager *ArchiveWriteManager
 }
 
-func (director *ArchiveDirector) Close() {
-	if director.RemoteArchiveManager != nil {
-		err := director.RemoteArchiveManager.Close()
-		if err != nil {
-			log.Error().Err(err).Msg("failed to close remote archive manager")
-		}
+// ShouldCommit reports whether any open archive segment has reached its size limit.
+func (director *ArchiveDirector) ShouldCommit() bool {
+	if director.RemoteArchiveManager != nil && director.RemoteArchiveManager.ShouldCommit() {
+		return true
 	}
-	err := director.LocalArchiveManager.Close()
-	if err != nil {
-		log.Error().Err(err).Msg("failed to close local archive manager")
+	return director.LocalArchiveManager.ShouldCommit()
+}
+
+// Commit makes every open archive segment durable. Both managers are always committed so that neither is
+// left as an unpublished temp object; a non-nil error means the archived data must not be deleted.
+func (director *ArchiveDirector) Commit() error {
+	var remoteErr error
+	if director.RemoteArchiveManager != nil {
+		remoteErr = director.RemoteArchiveManager.Commit()
+	}
+	return errors.Join(remoteErr, director.LocalArchiveManager.Commit())
+}
+
+// Close commits any open archive segments, logging failures.
+func (director *ArchiveDirector) Close() {
+	if err := director.Commit(); err != nil {
+		log.Error().Err(err).Msg("failed to commit archive while closing")
 	}
 }
 
@@ -120,77 +134,216 @@ var (
 	}
 )
 
-// PruneMessages prunes messages older than the configured retention period.
-// It retrieves messages, their associated jobs, archives them, and then deletes them from the database.
-// The archiving process is currently a placeholder and needs to be implemented.
-// dataAccessor: Accessor for database operations.
-// config: Configuration for message pruning.
-// Returns an error if any operation fails.
-func PruneMessages(dataAccessor storage.DataAccessor, config config.MessagePruningConfig) error {
-	// Skip if pruning is disabled
+var (
+	// pruneBatchSize is the number of messages loaded, archived and queued for deletion per iteration.
+	pruneBatchSize = 1000
+	// maxUncommittedMessages bounds how many archived-but-not-yet-deleted messages may accumulate before
+	// the open archive segments are committed and those rows deleted. It caps the rework (not data loss)
+	// caused by an unclean kill, at the cost of producing more, smaller archive segments.
+	maxUncommittedMessages = 10000
+	// deleteChunkSize is the number of messages removed per delete transaction after a commit.
+	deleteChunkSize = 1000
+	currentTime     = time.Now
+)
+
+const (
+	stopReasonCompleted     = "completed"
+	stopReasonBudget        = "run budget exhausted"
+	stopReasonCancelled     = "cancelled"
+	stopReasonError         = "error"
+	pruneTimeLayoutForField = time.RFC3339
+)
+
+// PruneMessages archives and then deletes messages whose jobs are all delivered and that were created more
+// than the configured retention period before the run started.
+//
+// The eligibility cutoff is fixed when the run starts and the scan walks the eligible range once, newest
+// first, using a (createdAt, id) cursor, so a run always terminates. Archived messages are deleted only after
+// the archive segment holding them has been committed. When ctx is cancelled (e.g. SIGTERM) or the configured
+// run budget is used up, the run commits what it has archived, deletes those messages and returns nil.
+func PruneMessages(ctx context.Context, dataAccessor storage.DataAccessor, config config.MessagePruningConfig) error {
 	if !config.IsPruningEnabled() {
 		log.Info().Msg("Pruning is disabled, so skipping")
 		return nil
 	}
 
-	moreMessages := true
-	var err error
+	runCtx := ctx
+	if budget := config.GetMaxRunDuration(); budget > 0 {
+		var cancel context.CancelFunc
+		runCtx, cancel = context.WithTimeout(ctx, budget)
+		defer cancel()
+	}
 
 	archiveDirector, err := initArchiveDirector(config)
 	if err != nil {
 		return err
 	}
 	defer archiveDirector.Close()
-	log.Debug().Msg("Writes initialized, now loading messages to archive")
 
-	messageIDsToDelete := []string{}
-	for moreMessages {
-		log.Debug().Msg("Loading messages to archive")
-		// Get all messages that are completely delivered for a certain period
-		messages := dataAccessor.GetMessageRepository().GetMessagesFromBeforeDurationThatAreCompletelyDelivered(time.Duration(config.GetMessageRetentionDays()*24*60*60)*time.Second, 1000)
-		log.Debug().Msgf("Loaded %d messages to archive", len(messages))
+	startedAt := currentTime()
+	run := &pruneRun{
+		dataAccessor: dataAccessor,
+		director:     archiveDirector,
+		cutoff:       startedAt.Add(-time.Duration(config.GetMessageRetentionDays()) * 24 * time.Hour),
+		startedAt:    startedAt,
+	}
+	return run.execute(runCtx)
+}
+
+type pruneRun struct {
+	dataAccessor   storage.DataAccessor
+	director       *ArchiveDirector
+	cutoff         time.Time
+	startedAt      time.Time
+	pendingDeletes []string
+	batches        int
+	archived       int
+	deleted        int
+}
+
+func (run *pruneRun) execute(ctx context.Context) error {
+	log.Info().Str("cutoff", run.cutoff.UTC().Format(pruneTimeLayoutForField)).Msg("Starting prune run")
+	var cursor *data.Cursor
+	for {
+		if ctx.Err() != nil {
+			return run.finish(stopReasonFor(ctx), nil)
+		}
+		fetchStart := time.Now()
+		messages, next, err := run.dataAccessor.GetMessageRepository().GetPrunableMessages(ctx, run.cutoff, cursor, pruneBatchSize)
+		fetchDuration := time.Since(fetchStart)
+		if err != nil {
+			if ctx.Err() != nil {
+				return run.finish(stopReasonFor(ctx), nil)
+			}
+			log.Error().Err(err).Msg("failed to load messages to prune")
+			return run.finish(stopReasonError, err)
+		}
 		if len(messages) == 0 {
-			log.Info().Msg("No messages to prune")
-			moreMessages = false
-			continue
+			log.Info().Dur("fetchDuration", fetchDuration).Msg("No messages to prune")
+			return run.finish(stopReasonCompleted, nil)
 		}
-		log.Debug().Msg("Loading jobs to archive")
-		// Batch-load jobs for the whole message page in a few IN() queries instead of one query
-		// per message, then attach the parent message so the archived payload is unchanged.
-		messageIDs := make([]string, len(messages))
-		for i, message := range messages {
-			messageIDs[i] = message.ID.String()
+		if err := run.archiveBatch(messages, fetchDuration); err != nil {
+			return run.finish(stopReasonError, err)
 		}
-		jobsByMessage, jobErr := getJobsForMessages(dataAccessor, messageIDs)
-		if jobErr != nil {
-			log.Error().Err(jobErr).Msg("failed to batch-load jobs for messages to archive")
-			err = jobErr
-			break
-		}
-		// Write each message and its jobs to JSON stream
-		for _, message := range messages {
-			jobs := jobsByMessage[message.ID.String()]
-			for _, job := range jobs {
-				job.Message = message
+		cursor = next
+		if run.director.ShouldCommit() || len(run.pendingDeletes) >= maxUncommittedMessages {
+			if err := run.commit(); err != nil {
+				return run.finish(stopReasonError, err)
 			}
-			log.Info().Msgf("Archiving message %s with %d jobs", message.ID, len(jobs))
-			if archiveErr := archiveMessage(message, jobs, archiveDirector); archiveErr != nil {
-				err = fmt.Errorf("failed to archive message %s: %w", message.ID, archiveErr)
-				log.Error().Err(err)
-				moreMessages = false
-				break
-			}
-			messageIDsToDelete = append(messageIDsToDelete, message.ID.String())
-		}
-
-		if len(messageIDsToDelete) > 0 {
-			err = dataAccessor.GetMessageRepository().DeleteMessagesAndJobs(context.Background(), messageIDsToDelete)
-			if err != nil {
-				log.Error().Err(err).Msg("failed to delete messages in batch")
-				return err
-			}
-			messageIDsToDelete = []string{}
 		}
 	}
-	return err
+}
+
+func (run *pruneRun) archiveBatch(messages []*data.Message, fetchDuration time.Duration) error {
+	archiveStart := time.Now()
+	messageIDs := make([]string, len(messages))
+	for i, message := range messages {
+		messageIDs[i] = message.ID.String()
+	}
+	// Batch-load jobs for the whole page in a few IN() queries, then attach the parent message so the
+	// archived payload keeps its shape.
+	jobsByMessage, err := getJobsForMessages(run.dataAccessor, messageIDs)
+	if err != nil {
+		log.Error().Err(err).Msg("failed to batch-load jobs for messages to archive")
+		return err
+	}
+	jobCount := 0
+	for _, message := range messages {
+		jobs := jobsByMessage[message.ID.String()]
+		for _, job := range jobs {
+			job.Message = message
+		}
+		jobCount += len(jobs)
+		log.Debug().Msgf("Archiving message %s with %d jobs", message.ID, len(jobs))
+		if archiveErr := archiveMessage(message, jobs, run.director); archiveErr != nil {
+			err := fmt.Errorf("failed to archive message %s: %w", message.ID, archiveErr)
+			log.Error().Err(err).Msg("failed to archive message")
+			return err
+		}
+		run.pendingDeletes = append(run.pendingDeletes, message.ID.String())
+		run.archived++
+	}
+	run.batches++
+	oldest := messages[len(messages)-1]
+	log.Info().
+		Int("batch", run.batches).
+		Int("messages", len(messages)).
+		Int("jobs", jobCount).
+		Str("newestMessageId", messages[0].ID.String()).
+		Str("oldestMessageId", oldest.ID.String()).
+		Str("oldestCreatedAt", oldest.CreatedAt.UTC().Format(pruneTimeLayoutForField)).
+		Dur("fetchDuration", fetchDuration).
+		Dur("archiveDuration", time.Since(archiveStart)).
+		Int("uncommitted", len(run.pendingDeletes)).
+		Msg("Archived prune batch")
+	return nil
+}
+
+// commit makes the open archive segments durable and only then deletes the messages they contain. If the
+// archive cannot be committed the pending messages are forgotten (left in the database) so that they are
+// never deleted without a durable archive; the next run archives them again.
+func (run *pruneRun) commit() error {
+	commitStart := time.Now()
+	if err := run.director.Commit(); err != nil {
+		left := len(run.pendingDeletes)
+		run.pendingDeletes = nil
+		log.Error().Err(err).Int("messagesLeftInDB", left).Msg("failed to commit archive; skipping delete")
+		return fmt.Errorf("archive commit failed, left %d archived messages in the database: %w", left, err)
+	}
+	deletedNow := 0
+	msgRepo := run.dataAccessor.GetMessageRepository()
+	for len(run.pendingDeletes) > 0 {
+		chunk := run.pendingDeletes[:min(deleteChunkSize, len(run.pendingDeletes))]
+		// Not the run context: once the archive is committed the delete must still run while stopping.
+		if err := msgRepo.DeleteMessagesAndJobs(context.Background(), chunk); err != nil {
+			left := len(run.pendingDeletes)
+			run.pendingDeletes = nil
+			log.Error().Err(err).Int("messagesLeftInDB", left).Msg("failed to delete messages in batch")
+			return fmt.Errorf("failed to delete %d archived messages: %w", left, err)
+		}
+		deletedNow += len(chunk)
+		run.deleted += len(chunk)
+		run.pendingDeletes = run.pendingDeletes[len(chunk):]
+	}
+	if deletedNow > 0 {
+		log.Info().Int("deleted", deletedNow).Dur("duration", time.Since(commitStart)).Msg("Committed prune archive and deleted messages")
+	}
+	return nil
+}
+
+// finish commits outstanding work and logs the run summary. cause is returned unchanged when the final
+// commit succeeds, so callers can compare it directly.
+func (run *pruneRun) finish(reason string, cause error) error {
+	var commitErr error
+	if len(run.pendingDeletes) > 0 || cause == nil {
+		commitErr = run.commit()
+	}
+	event := log.Info()
+	if cause != nil || commitErr != nil {
+		event = log.Error().Err(errors.Join(cause, commitErr))
+	} else if reason == stopReasonCancelled {
+		event = log.Warn()
+	}
+	event.
+		Str("stopReason", reason).
+		Int("batches", run.batches).
+		Int("archived", run.archived).
+		Int("deleted", run.deleted).
+		Dur("duration", time.Since(run.startedAt)).
+		Msg("Prune run finished")
+	switch {
+	case commitErr == nil:
+		return cause
+	case cause == nil:
+		return commitErr
+	default:
+		return errors.Join(cause, commitErr)
+	}
+}
+
+func stopReasonFor(ctx context.Context) string {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return stopReasonBudget
+	}
+	return stopReasonCancelled
 }

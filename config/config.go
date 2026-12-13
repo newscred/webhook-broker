@@ -130,6 +130,7 @@ type Config struct {
 	RemoteExportURL         *url.URL
 	RemoteFilePrefix        string
 	MaxArchiveFileSizeInMB  uint
+	MaxPruneRunDuration     time.Duration
 	// Scheduler configuration
 	SchedulerIntervalMs     uint
 	MinScheduleDelayMinutes uint
@@ -362,6 +363,11 @@ func (config *Config) GetMaxArchiveFileSizeInMB() uint {
 	return config.MaxArchiveFileSizeInMB
 }
 
+// GetMaxRunDuration returns the wall-clock budget for a single prune run; zero means unlimited.
+func (config *Config) GetMaxRunDuration() time.Duration {
+	return config.MaxPruneRunDuration
+}
+
 // func (config *Config) () {}
 
 // GetAutoConfiguration gets configuration from default config and system defined path chain of
@@ -578,6 +584,7 @@ func setupMessagePruningConfiguration(cfg *ini.File, configuration *Config) {
 	configuration.ExportPath = pruneSection.Key("export-path").MustString("")
 	configuration.RemoteFilePrefix = pruneSection.Key("remote-file-prefix").MustString("")
 	configuration.MaxArchiveFileSizeInMB = pruneSection.Key("max-archive-file-size-in-mb").MustUint(100)
+	configuration.MaxPruneRunDuration = time.Duration(pruneSection.Key("max-run-duration-seconds").MustUint(0)) * time.Second
 }
 
 func setupSeedDataConfiguration(cfg *ini.File, configuration *Config) {

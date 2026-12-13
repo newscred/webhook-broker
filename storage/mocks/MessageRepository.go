@@ -236,26 +236,6 @@ func (_m *MessageRepository) GetMessagesForChannel(channelID string, page *data.
 	return r0, r1, r2
 }
 
-// GetMessagesFromBeforeDurationThatAreCompletelyDelivered provides a mock function with given fields: delta, absoluteMaxMessages
-func (_m *MessageRepository) GetMessagesFromBeforeDurationThatAreCompletelyDelivered(delta time.Duration, absoluteMaxMessages int) []*data.Message {
-	ret := _m.Called(delta, absoluteMaxMessages)
-
-	if len(ret) == 0 {
-		panic("no return value specified for GetMessagesFromBeforeDurationThatAreCompletelyDelivered")
-	}
-
-	var r0 []*data.Message
-	if rf, ok := ret.Get(0).(func(time.Duration, int) []*data.Message); ok {
-		r0 = rf(delta, absoluteMaxMessages)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).([]*data.Message)
-		}
-	}
-
-	return r0
-}
-
 // GetMessagesNotDispatchedForCertainPeriod provides a mock function with given fields: delta
 func (_m *MessageRepository) GetMessagesNotDispatchedForCertainPeriod(delta time.Duration) []*data.Message {
 	ret := _m.Called(delta)
@@ -274,6 +254,45 @@ func (_m *MessageRepository) GetMessagesNotDispatchedForCertainPeriod(delta time
 	}
 
 	return r0
+}
+
+// GetPrunableMessages provides a mock function with given fields: ctx, cutoff, after, limit
+func (_m *MessageRepository) GetPrunableMessages(ctx context.Context, cutoff time.Time, after *data.Cursor, limit int) ([]*data.Message, *data.Cursor, error) {
+	ret := _m.Called(ctx, cutoff, after, limit)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetPrunableMessages")
+	}
+
+	var r0 []*data.Message
+	var r1 *data.Cursor
+	var r2 error
+	if rf, ok := ret.Get(0).(func(context.Context, time.Time, *data.Cursor, int) ([]*data.Message, *data.Cursor, error)); ok {
+		return rf(ctx, cutoff, after, limit)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, time.Time, *data.Cursor, int) []*data.Message); ok {
+		r0 = rf(ctx, cutoff, after, limit)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]*data.Message)
+		}
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, time.Time, *data.Cursor, int) *data.Cursor); ok {
+		r1 = rf(ctx, cutoff, after, limit)
+	} else {
+		if ret.Get(1) != nil {
+			r1 = ret.Get(1).(*data.Cursor)
+		}
+	}
+
+	if rf, ok := ret.Get(2).(func(context.Context, time.Time, *data.Cursor, int) error); ok {
+		r2 = rf(ctx, cutoff, after, limit)
+	} else {
+		r2 = ret.Error(2)
+	}
+
+	return r0, r1, r2
 }
 
 // SetDispatched provides a mock function with given fields: txContext, message

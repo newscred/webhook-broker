@@ -263,6 +263,14 @@ Pause delivery per consumer or globally while broadcasts keep being accepted. Te
 - Prune candidates exclude messages with parked jobs, and `job_parking.messageId` is `ON DELETE RESTRICT`. Keep both if the prune query changes.
 - Do not pause anything until every broker node and the pruner run a version with this feature.
 
+## Message Pruning
+
+`webhook-broker -command prune` (`prune/service.go`) archives then deletes messages whose jobs are all DELIVERED and that are older than `message-retention-days`.
+
+- **Termination**: the cutoff is fixed once per run; `MessageRepository.GetPrunableMessages` is walked with a `(createdAt, id)` keyset cursor so the eligible range is scanned exactly once. Never reintroduce "re-query from the top until empty" — with a moving cutoff it never finishes.
+- **Archive durability**: blob writers (fileblob/GCS/S3) only publish an object on `Close()`. `ArchiveWriteManager.Commit()` closes the current segment (`<name>_<NNNNN>.jsonl`); rows are deleted **only after** a successful commit. On commit failure pending IDs are dropped (left in DB) — never delete without a committed archive.
+- **Stopping**: SIGTERM/SIGINT (`main.go`) and `max-run-duration-seconds` cancel the run context; the run commits, deletes what it archived, and returns nil. Archive writers and post-commit deletes deliberately use non-cancellable contexts.
+
 ## Gateway Authentication (HMAC)
 
 Optional HMAC-SHA256 request authentication for public-facing deployments.

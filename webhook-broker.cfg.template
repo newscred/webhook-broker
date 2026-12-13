@@ -86,8 +86,10 @@ remote-export-url=
 export-path=
 # A prefix to add before the file is written 
 remote-file-prefix=
-# Maximum single file size in megabytes
+# Maximum single archive segment size in megabytes; a full segment is committed before its messages are deleted
 max-archive-file-size-in-mb=100
+# Wall-clock budget per prune run in seconds (0 = unlimited); keep below the job's activeDeadlineSeconds
+max-run-duration-seconds=0
 
 # Generic consumer configuration such as - Token Header name, User Agent, Consumer connection timeout
 [consumer-connection]
