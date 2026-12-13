@@ -64,7 +64,7 @@ type MessageRepository interface {
 	SetDispatched(txContext context.Context, message *data.Message) error
 	GetMessagesNotDispatchedForCertainPeriod(delta time.Duration) []*data.Message
 	GetMessagesForChannel(channelID string, page *data.Pagination, statusFilters ...data.MsgStatus) ([]*data.Message, *data.Pagination, error)
-	GetMessagesFromBeforeDurationThatAreCompletelyDelivered(delta time.Duration, absoluteMaxMessages int) []*data.Message
+	GetPrunableMessages(ctx context.Context, cutoff time.Time, after *data.Cursor, limit int) ([]*data.Message, *data.Cursor, error)
 	DeleteMessage(message *data.Message) error
 	DeleteMessagesAndJobs(ctx context.Context, messageIDs []string) error
 	GetMessageStatusCountsByChannel(channelID string) ([]*data.StatusCount[data.MsgStatus], error)

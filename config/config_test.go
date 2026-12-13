@@ -562,6 +562,7 @@ func TestSetupMessagePruningConfiguration(t *testing.T) {
 		cfg.Section("prune").Key("remote-export-url").SetValue("s3://my-bucket/prefix/")
 		cfg.Section("prune").Key("remote-file-prefix").SetValue("my-prefix")
 		cfg.Section("prune").Key("max-archive-file-size-in-mb").SetValue("200")
+		cfg.Section("prune").Key("max-run-duration-seconds").SetValue("1500")
 
 		configuration := &Config{}
 		setupMessagePruningConfiguration(cfg, configuration)
@@ -572,6 +573,7 @@ func TestSetupMessagePruningConfiguration(t *testing.T) {
 		assert.Equal(t, "s3://my-bucket/prefix/", configuration.RemoteExportURL.String())
 		assert.Equal(t, "my-prefix", configuration.RemoteFilePrefix)
 		assert.Equal(t, uint(200), configuration.MaxArchiveFileSizeInMB)
+		assert.Equal(t, 1500*time.Second, configuration.GetMaxRunDuration())
 	})
 
 	t.Run("OnlyRequiredFieldsConfigured", func(t *testing.T) {
@@ -586,6 +588,7 @@ func TestSetupMessagePruningConfiguration(t *testing.T) {
 		assert.Equal(t, uint(7), configuration.MessageRetentionDays)
 		assert.Equal(t, "", string(configuration.RemoteExportDestination))
 		assert.Nil(t, configuration.RemoteExportURL)
+		assert.Equal(t, time.Duration(0), configuration.GetMaxRunDuration())
 	})
 
 	t.Run("InvalidRemoteURL", func(t *testing.T) {

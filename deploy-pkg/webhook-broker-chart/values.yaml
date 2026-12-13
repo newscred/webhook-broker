@@ -51,6 +51,8 @@ broker:
       remote-export-url=file:///mnt/ephemeral
       remote-export-destination=
       max-archive-file-size-in-mb=100
+      # Keep below timeoutSeconds so the run stops, commits and deletes cleanly before the deadline kill
+      max-run-duration-seconds=1500
 
   initSeedData: |
     [initial-channels]

@@ -45,6 +45,7 @@ remote-export-url=
 export-path=
 remote-file-prefix=
 max-archive-file-size-in-mb=100
+max-run-duration-seconds=0
 [dlq]
 summary-update-interval-seconds=600
 [gateway-auth]

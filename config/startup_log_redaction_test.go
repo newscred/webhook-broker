@@ -106,7 +106,7 @@ func TestConfigSerializedFieldsAreAllowlisted(t *testing.T) {
 		"TokenRequestHeaderName", "UserAgent", "ConnectionTimeout", "MaxMessageQueueSize", "MaxWorkers",
 		"PriorityDispatcherEnabled", "RecoveryWorkersEnabled", "RetriggerBaseEndpoint", "MaxRetry", "RationalDelay",
 		"RetryBackoffDelays", "LogLevel", "ExportPath", "ExportNodeName", "MessageRetentionDays",
-		"RemoteExportDestination", "RemoteExportURL", "RemoteFilePrefix", "MaxArchiveFileSizeInMB",
+		"RemoteExportDestination", "RemoteExportURL", "RemoteFilePrefix", "MaxArchiveFileSizeInMB", "MaxPruneRunDuration",
 		"SchedulerIntervalMs", "MinScheduleDelayMinutes", "SchedulerBatchSize",
 		"DLQSummaryUpdateIntervalSeconds", "GatewayAuthMode",
 		"DefaultConsumerMaxConcurrency", "ConsumerMaxConcurrencyOverrides", "HMACTimestampToleranceSeconds", "AuthExemptPaths",

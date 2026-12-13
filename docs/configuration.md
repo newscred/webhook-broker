@@ -94,7 +94,10 @@ This section configures the pruning of delivered messages. Pruning can target a 
 | `remote-export-url` | _(empty)_ | The connection string or URL for the remote storage location (e.g., a cloud storage bucket).  Used when exporting to a remote location. |
 | `export-path` | _(empty)_ | The local filesystem path where archived messages are written. Used when exporting locally. |
 | `remote-file-prefix` | _(empty)_ | An optional prefix added to the archived filenames in remote storage. |
-| `max-archive-file-size-in-mb` | 100 | The maximum size of a single archive file in megabytes.  When this size is reached, a new archive file is created. |
+| `max-archive-file-size-in-mb` | 100 | The maximum size of a single archive segment in megabytes. When it is reached the segment is committed and the messages in it are deleted; a new segment (`<name>_<NNNNN>.jsonl`) is started. |
+| `max-run-duration-seconds` | 0 | Wall-clock budget for one prune run; `0` means unlimited. When used up (or on SIGTERM/SIGINT) the run commits what it has archived, deletes those messages and exits successfully. Set it below the CronJob's `activeDeadlineSeconds` (e.g. 1500 for an 1800s deadline). |
+
+Pruning semantics: the eligibility cutoff (`now - message-retention-days`) is fixed when a run starts and the eligible range is scanned once, newest first, so every run terminates. Messages are deleted only after the archive segment containing them has been committed; at most `10000` archived messages are held before a commit, so an unclean kill causes rework, never loss.
 
 ## Section - Gateway Authentication: `[gateway-auth]`
 

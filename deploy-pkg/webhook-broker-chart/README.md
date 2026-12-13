@@ -32,4 +32,6 @@ broker:
       remote-export-destination=s3
       remote-export-url=s3://example-bucket
       max-archive-file-size-in-mb=10
+      # keep below broker.dbPruning.timeoutSeconds
+      max-run-duration-seconds=1500
 ```

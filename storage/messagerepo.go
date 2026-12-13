@@ -26,7 +26,9 @@ var (
 	ErrDuplicateMessageIDForChannel = errors.New("duplicate message id for channel")
 	// ErrNoTxInContext represents the case where transaction is not passed in the context
 	ErrNoTxInContext = errors.New("no tx value in content")
-	mysqlErrorMap    = map[uint16]error{
+	// ErrInvalidPruneLimit is returned when GetPrunableMessages is called with a non-positive limit
+	ErrInvalidPruneLimit = errors.New("prune limit must be positive")
+	mysqlErrorMap        = map[uint16]error{
 		// https://dev.mysql.com/doc/mysql-errors/8.0/en/server-error-reference.html#error_er_dup_entry
 		1062: ErrDuplicateMessageIDForChannel,
 	}
@@ -154,6 +156,10 @@ func (msgRepo *MessageDBRepository) SetDispatched(txContext context.Context, mes
 }
 
 func (msgRepo *MessageDBRepository) getMessages(baseQuery string, args ...interface{}) ([]*data.Message, *data.Pagination, error) {
+	return msgRepo.getMessagesWithContext(context.Background(), baseQuery, args...)
+}
+
+func (msgRepo *MessageDBRepository) getMessagesWithContext(ctx context.Context, baseQuery string, args ...interface{}) ([]*data.Message, *data.Pagination, error) {
 	pageMessages := make([]*data.Message, 0, 100)
 	newPage := &data.Pagination{}
 	scanArgs := func() []interface{} {
@@ -163,7 +169,7 @@ func (msgRepo *MessageDBRepository) getMessages(baseQuery string, args ...interf
 		pageMessages = append(pageMessages, msg)
 		return []interface{}{&msg.ID, &msg.MessageID, &msg.ProducedBy.ProducerID, &msg.BroadcastedTo.ChannelID, &msg.Payload, &msg.ContentType, &msg.Priority, &msg.Status, &msg.ReceivedAt, &msg.OutboxedAt, &msg.Headers, &msg.CreatedAt, &msg.UpdatedAt}
 	}
-	err := queryRows(msgRepo.db, baseQuery, args2SliceFnWrapper(args...), scanArgs)
+	err := queryRowsWithContext(ctx, msgRepo.db, baseQuery, args2SliceFnWrapper(args...), scanArgs)
 	if err == nil {
 		for _, msg := range pageMessages {
 			msg.BroadcastedTo, _ = msgRepo.channelRepository.Get(msg.BroadcastedTo.ChannelID)
@@ -234,49 +240,31 @@ func (msgRepo *MessageDBRepository) GetMessagesForChannel(channelID string, page
 	return msgRepo.getMessages(baseQuery, appendWithPaginationArgs(page, channelID)...)
 }
 
-// GetMessagesFromBeforeDurationThatAreCompletelyDelivered retrieves messages for which every job is in delivered status and the message was created before the `delta` period.
-// Maximum messages returned would be less than as specified by `absoluteMaxMessages` + 100
-func (msgRepo *MessageDBRepository) GetMessagesFromBeforeDurationThatAreCompletelyDelivered(delta time.Duration, absoluteMaxMessages int) []*data.Message {
-	messages := make([]*data.Message, 0)
-	if delta > 0 {
-		delta = -1 * delta
+// GetPrunableMessages returns up to limit messages created at or before cutoff whose jobs are all delivered,
+// newest first. When after is non-nil only messages strictly older than that cursor (by createdAt, then id)
+// are returned, so a caller can walk the whole eligible range exactly once by passing back the returned
+// cursor. The returned cursor is nil when no messages are returned. The query honours ctx cancellation.
+func (msgRepo *MessageDBRepository) GetPrunableMessages(ctx context.Context, cutoff time.Time, after *data.Cursor, limit int) ([]*data.Message, *data.Cursor, error) {
+	if limit <= 0 {
+		return nil, nil, ErrInvalidPruneLimit
 	}
-	earliestReceivedAt := time.Now().Add(delta)
-	page := data.NewPagination(nil, nil)
-	more := true
-	baseQuery := pruneMessageQuery
-
-	log.Debug().Msg("Loading completed messages to archive")
-
-	for more {
-		query := baseQuery
-		// Pagination implemented manually since table alias is used in the SQL
-		if page.Next != nil {
-			log.Debug().Msgf("Loading messages to archive with Page %s, %s", page.Next.ID, page.Next.Timestamp)
-			query = query + "AND m.id < '" + page.Next.ID + "' AND m.createdAt <= ? " + string(largePageSizeWithOrder)
-		} else {
-			log.Debug().Msg("Loading messages to archive without Page")
-			query = query + string(largePageSizeWithOrder)
-		}
-		pageMessages, pagination, err := msgRepo.getMessages(query, appendWithPaginationArgs(page, data.MsgStatusDispatched, earliestReceivedAt, data.JobDelivered)...)
-		if err == nil {
-			msgCount := len(pageMessages)
-			log.Debug().Msgf("Loaded %d messages to archive", msgCount)
-			if msgCount <= 0 {
-				more = false
-			} else {
-				messages = append(messages, pageMessages...)
-				page.Next = pagination.Next
-				if len(messages) >= absoluteMaxMessages {
-					more = false
-				}
-			}
-		} else {
-			log.Error().Err(err).Msg("error - could get list messages that is delivered")
-			more = false
-		}
+	query := pruneMessageQuery
+	args := []interface{}{data.MsgStatusDispatched, cutoff, data.JobDelivered}
+	if after != nil {
+		// Full (createdAt, id) keyset so rows sharing a createdAt with the cursor are neither skipped nor repeated.
+		query += " AND (m.createdAt < ? OR (m.createdAt = ? AND m.id < ?))"
+		args = append(args, after.Timestamp, after.Timestamp, after.ID)
 	}
-	return messages
+	query += " " + fmt.Sprintf(string(baseOrderByWithPrefixFmtClause), "m", "m", fmt.Sprintf("LIMIT %d", limit))
+	messages, _, err := msgRepo.getMessagesWithContext(ctx, query, args...)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(messages) == 0 {
+		return messages, nil, nil
+	}
+	cursor, err := messages[len(messages)-1].GetCursor()
+	return messages, cursor, err
 }
 
 func (msgRepo *MessageDBRepository) DeleteMessage(message *data.Message) error {

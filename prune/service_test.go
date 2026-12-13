@@ -1,7 +1,7 @@
 package prune
 
 import (
-	"errors"
+	"context"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -17,6 +17,7 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"gocloud.dev/blob/memblob"
 )
 
 const (
@@ -47,6 +48,10 @@ func getMockedPruneConfig(t *testing.T) *configmocks.MessagePruningConfig {
 }
 
 func getConfigurableMockedPruneConfig(t *testing.T, pruneEnabled bool) *configmocks.MessagePruningConfig {
+	return buildMockedPruneConfig(t, pruneEnabled, 0)
+}
+
+func buildMockedPruneConfig(t *testing.T, pruneEnabled bool, runBudget time.Duration) *configmocks.MessagePruningConfig {
 	mockedPruneConfig := new(configmocks.MessagePruningConfig)
 	safeTestName := strings.ReplaceAll(t.Name(), "/", "_")
 	mockedPruneConfig.On("GetExportNodeName").Return(safeTestName + "_testdump")
@@ -64,21 +69,21 @@ func getConfigurableMockedPruneConfig(t *testing.T, pruneEnabled bool) *configmo
 	mockedPruneConfig.On("GetRemoteExportURL").Return(fileURL)
 	mockedPruneConfig.On("GetRemoteFilePrefix").Return(".unit-test-data")
 	mockedPruneConfig.On("IsPruningEnabled").Return(pruneEnabled)
+	mockedPruneConfig.On("GetMaxRunDuration").Return(runBudget).Maybe()
 	return mockedPruneConfig
 }
 
 func createMockDataAccessorWrapper(dataAccessor storage.DataAccessor, msgRepo storage.MessageRepository, djRepo storage.DeliveryJobRepository) *storagemocks.DataAccessor {
 	mockDataAccessor := new(storagemocks.DataAccessor)
-	times := 3
 	if djRepo == nil {
-		mockDataAccessor.On("GetDeliveryJobRepository").Return(dataAccessor.GetDeliveryJobRepository()).Times(times)
+		mockDataAccessor.On("GetDeliveryJobRepository").Return(dataAccessor.GetDeliveryJobRepository())
 	} else {
-		mockDataAccessor.On("GetDeliveryJobRepository").Return(djRepo).Times(times)
+		mockDataAccessor.On("GetDeliveryJobRepository").Return(djRepo)
 	}
 	if msgRepo == nil {
-		mockDataAccessor.On("GetMessageRepository").Return(dataAccessor.GetMessageRepository()).Times(times)
+		mockDataAccessor.On("GetMessageRepository").Return(dataAccessor.GetMessageRepository())
 	} else {
-		mockDataAccessor.On("GetMessageRepository").Return(msgRepo).Times(times)
+		mockDataAccessor.On("GetMessageRepository").Return(msgRepo)
 	}
 	return mockDataAccessor
 }
@@ -93,8 +98,12 @@ func TestPruneMessages(t *testing.T) {
 		msgs, _, err := dataAccessor.GetMessageRepository().GetMessagesForChannel(channel.ChannelID, &data.Pagination{})
 		assert.Nil(t, err)
 		assert.Len(t, msgs, 3)
-		err = PruneMessages(dataAccessor, pruneConfig)
+		err = PruneMessages(context.Background(), dataAccessor, pruneConfig)
 		assert.Nil(t, err)
+		archived := readArchivedSegments(t, "local_"+strings.ReplaceAll(t.Name(), "/", "_")+"_testdump_")
+		for _, msg := range msgs {
+			assert.Contains(t, archived, msg.ID.String(), "deleted message must be in a committed local archive segment")
+		}
 		msgs, _, err = dataAccessor.GetMessageRepository().GetMessagesForChannel(channel.ChannelID, &data.Pagination{})
 		assert.Nil(t, err)
 		assert.Len(t, msgs, 0)
@@ -106,7 +115,7 @@ func TestPruneMessages(t *testing.T) {
 	anyMatcher := func(arg interface{}) bool { return true }
 	t.Run("PruneDisabled", func(t *testing.T) {
 		pruneConfig := getConfigurableMockedPruneConfig(t, false)
-		err := PruneMessages(dataAccessor, pruneConfig)
+		err := PruneMessages(context.Background(), dataAccessor, pruneConfig)
 		assert.Nil(t, err)
 		msgs, _, err = dataAccessor.GetMessageRepository().GetMessagesForChannel(channel.ChannelID, &data.Pagination{})
 		assert.Nil(t, err)
@@ -119,14 +128,14 @@ func TestPruneMessages(t *testing.T) {
 			log.Info().Msgf("Getting MOCK jobs for %d messages", len(messageIDs))
 			return nil, assert.AnError
 		}
-		err := PruneMessages(dataAccessor, getMockedPruneConfig(t))
+		err := PruneMessages(context.Background(), dataAccessor, getMockedPruneConfig(t))
 		assert.Equal(t, assert.AnError, err)
 		msgs, _, err = dataAccessor.GetMessageRepository().GetMessagesForChannel(channel.ChannelID, &data.Pagination{})
 		assert.Nil(t, err)
 		assert.Len(t, msgs, 1)
 	})
 	t.Run("MessageDeleteError", func(t *testing.T) {
-		messageIDMatcher := func (msgs []*data.Message) func(interface{}) bool {
+		messageIDMatcher := func(msgs []*data.Message) func(interface{}) bool {
 			expectedIDs := make(map[string]bool)
 			for _, msg := range msgs {
 				expectedIDs[msg.ID.String()] = true
@@ -149,10 +158,12 @@ func TestPruneMessages(t *testing.T) {
 		}
 		mockedMsgRepo := new(storagemocks.MessageRepository)
 		mockedMsgRepo.On("DeleteMessagesAndJobs", mock.MatchedBy(anyMatcher), mock.MatchedBy(messageIDMatcher(msgs))).Return(assert.AnError)
-		mockedMsgRepo.On("GetMessagesFromBeforeDurationThatAreCompletelyDelivered", time.Duration(retentionInDays*24*60*60)*time.Second, 1000).Return(msgs).Times(1)
+		mockedMsgRepo.On("GetPrunableMessages", mock.Anything, mock.Anything, (*data.Cursor)(nil), 1000).Return(msgs, &data.Cursor{ID: "c1"}, nil).Once()
+		mockedMsgRepo.On("GetPrunableMessages", mock.Anything, mock.Anything, mock.Anything, 1000).Return([]*data.Message{}, nil, nil).Once()
 		mockDataAccessor := createMockDataAccessorWrapper(dataAccessor, mockedMsgRepo, nil)
-		err = PruneMessages(mockDataAccessor, getMockedPruneConfig(t))
-		assert.Equal(t, assert.AnError, err)
+		err = PruneMessages(context.Background(), mockDataAccessor, getMockedPruneConfig(t))
+		assert.ErrorIs(t, err, assert.AnError)
+		mockedMsgRepo.AssertExpectations(t)
 	})
 	t.Run("ArchiveError", func(t *testing.T) {
 		originalArchiveMsg := archiveMessage
@@ -161,13 +172,13 @@ func TestPruneMessages(t *testing.T) {
 			log.Info().Msgf("Archiving MOCK message %s", message.ID)
 			return assert.AnError
 		}
-		err := PruneMessages(dataAccessor, getMockedPruneConfig(t))
-		assert.Equal(t, assert.AnError, errors.Unwrap(err))
+		err := PruneMessages(context.Background(), dataAccessor, getMockedPruneConfig(t))
+		assert.ErrorIs(t, err, assert.AnError)
 		msgs, _, err = dataAccessor.GetMessageRepository().GetMessagesForChannel(channel.ChannelID, &data.Pagination{})
 		assert.Nil(t, err)
 		assert.Len(t, msgs, 1)
 	})
-	PruneMessages(dataAccessor, getMockedPruneConfig(t))
+	PruneMessages(context.Background(), dataAccessor, getMockedPruneConfig(t))
 	msgs, _, err = dataAccessor.GetMessageRepository().GetMessagesForChannel(channel.ChannelID, &data.Pagination{})
 	assert.Nil(t, err)
 	assert.Len(t, msgs, 0)
@@ -186,5 +197,154 @@ func TestArchiveDirector_Close(t *testing.T) {
 		director.RemoteArchiveManager = nil
 		assert.Nil(t, err)
 		director.Close()
+	})
+}
+
+// readArchivedSegments concatenates every committed segment in the unit-test export dir with the given prefix.
+func readArchivedSegments(t *testing.T, prefix string) string {
+	t.Helper()
+	cwd, err := os.Getwd()
+	assert.Nil(t, err)
+	matches, err := filepath.Glob(filepath.Join(cwd, ".unit-test-data", prefix+"*_[0-9][0-9][0-9][0-9][0-9].jsonl"))
+	assert.Nil(t, err)
+	var builder strings.Builder
+	for _, match := range matches {
+		content, readErr := os.ReadFile(match)
+		assert.Nil(t, readErr)
+		builder.Write(content)
+	}
+	return builder.String()
+}
+
+func newUnsavedMessages(t *testing.T, count int) []*data.Message {
+	t.Helper()
+	producer, channel, _ := storage.SetupMessageDependencyFixture(dataAccessor.GetProducerRepository(), dataAccessor.GetChannelRepository(), dataAccessor.GetConsumerRepository(), "prune-run-consumer")
+	msgs := make([]*data.Message, count)
+	for i := range msgs {
+		msg, err := data.NewMessage(channel, producer, `{"i":1}`, "application/json", data.HeadersMap{})
+		assert.Nil(t, err)
+		msgs[i] = msg
+	}
+	return msgs
+}
+
+func messageIDs(msgs []*data.Message) []string {
+	ids := make([]string, len(msgs))
+	for i, msg := range msgs {
+		ids[i] = msg.ID.String()
+	}
+	return ids
+}
+
+func stubJobLookup(t *testing.T) {
+	t.Helper()
+	original := getJobsForMessages
+	getJobsForMessages = func(storage.DataAccessor, []string) (map[string][]*data.DeliveryJob, error) {
+		return map[string][]*data.DeliveryJob{}, nil
+	}
+	t.Cleanup(func() { getJobsForMessages = original })
+}
+
+func TestPruneRun(t *testing.T) {
+	t.Run("FrozenCutoffAndCursorCarryOver", func(t *testing.T) {
+		stubJobLookup(t)
+		fixedNow := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+		originalNow := currentTime
+		currentTime = func() time.Time { return fixedNow }
+		defer func() { currentTime = originalNow }()
+		expectedCutoff := fixedNow.Add(-retentionInDays * 24 * time.Hour)
+
+		batchOne, batchTwo := newUnsavedMessages(t, 2), newUnsavedMessages(t, 1)
+		cursorOne, cursorTwo := &data.Cursor{ID: "one"}, &data.Cursor{ID: "two"}
+		msgRepo := new(storagemocks.MessageRepository)
+		msgRepo.On("GetPrunableMessages", mock.Anything, expectedCutoff, (*data.Cursor)(nil), pruneBatchSize).Return(batchOne, cursorOne, nil).Once()
+		msgRepo.On("GetPrunableMessages", mock.Anything, expectedCutoff, cursorOne, pruneBatchSize).Return(batchTwo, cursorTwo, nil).Once()
+		msgRepo.On("GetPrunableMessages", mock.Anything, expectedCutoff, cursorTwo, pruneBatchSize).Return([]*data.Message{}, nil, nil).Once()
+		msgRepo.On("DeleteMessagesAndJobs", mock.Anything, append(messageIDs(batchOne), messageIDs(batchTwo)...)).Return(nil).Once()
+
+		err := PruneMessages(context.Background(), createMockDataAccessorWrapper(dataAccessor, msgRepo, nil), getMockedPruneConfig(t))
+		assert.Nil(t, err)
+		msgRepo.AssertExpectations(t)
+	})
+
+	t.Run("CommitsWhenUncommittedThresholdReached", func(t *testing.T) {
+		stubJobLookup(t)
+		originalMax := maxUncommittedMessages
+		maxUncommittedMessages = 2
+		defer func() { maxUncommittedMessages = originalMax }()
+
+		batchOne, batchTwo := newUnsavedMessages(t, 2), newUnsavedMessages(t, 1)
+		msgRepo := new(storagemocks.MessageRepository)
+		msgRepo.On("GetPrunableMessages", mock.Anything, mock.Anything, (*data.Cursor)(nil), pruneBatchSize).Return(batchOne, &data.Cursor{ID: "one"}, nil).Once()
+		msgRepo.On("GetPrunableMessages", mock.Anything, mock.Anything, &data.Cursor{ID: "one"}, pruneBatchSize).Return(batchTwo, &data.Cursor{ID: "two"}, nil).Once()
+		msgRepo.On("GetPrunableMessages", mock.Anything, mock.Anything, &data.Cursor{ID: "two"}, pruneBatchSize).Return([]*data.Message{}, nil, nil).Once()
+		msgRepo.On("DeleteMessagesAndJobs", mock.Anything, messageIDs(batchOne)).Return(nil).Once()
+		msgRepo.On("DeleteMessagesAndJobs", mock.Anything, messageIDs(batchTwo)).Return(nil).Once()
+
+		err := PruneMessages(context.Background(), createMockDataAccessorWrapper(dataAccessor, msgRepo, nil), getMockedPruneConfig(t))
+		assert.Nil(t, err)
+		msgRepo.AssertExpectations(t)
+	})
+
+	t.Run("BudgetExhaustedCommitsArchivedWorkAndSucceeds", func(t *testing.T) {
+		stubJobLookup(t)
+		pruneConfig := buildMockedPruneConfig(t, true, 50*time.Millisecond)
+
+		batch := newUnsavedMessages(t, 3)
+		msgRepo := new(storagemocks.MessageRepository)
+		msgRepo.On("GetPrunableMessages", mock.Anything, mock.Anything, (*data.Cursor)(nil), pruneBatchSize).Return(batch, &data.Cursor{ID: "one"}, nil).Once()
+		// Simulates the slow scan: blocks until the run budget cancels the query.
+		msgRepo.On("GetPrunableMessages", mock.Anything, mock.Anything, &data.Cursor{ID: "one"}, pruneBatchSize).
+			Return(func(ctx context.Context, _ time.Time, _ *data.Cursor, _ int) ([]*data.Message, *data.Cursor, error) {
+				<-ctx.Done()
+				return nil, nil, ctx.Err()
+			}).Once()
+		msgRepo.On("DeleteMessagesAndJobs", mock.Anything, messageIDs(batch)).Return(nil).Once()
+
+		err := PruneMessages(context.Background(), createMockDataAccessorWrapper(dataAccessor, msgRepo, nil), pruneConfig)
+		assert.Nil(t, err)
+		msgRepo.AssertExpectations(t)
+	})
+
+	t.Run("CancelledBeforeStartDeletesNothing", func(t *testing.T) {
+		msgRepo := new(storagemocks.MessageRepository)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		err := PruneMessages(ctx, createMockDataAccessorWrapper(dataAccessor, msgRepo, nil), getMockedPruneConfig(t))
+		assert.Nil(t, err)
+		msgRepo.AssertNotCalled(t, "GetPrunableMessages", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+		msgRepo.AssertNotCalled(t, "DeleteMessagesAndJobs", mock.Anything, mock.Anything)
+	})
+
+	t.Run("ArchiveCommitFailureDeletesNothing", func(t *testing.T) {
+		stubJobLookup(t)
+		originalInit := initArchiveDirector
+		initArchiveDirector = func(config.MessagePruningConfig) (*ArchiveDirector, error) {
+			local, err := NewArchiveWriteManager(errorBucket{Bucket: NewBlobBucket(memblob.OpenBucket(nil)), errOnClose: true}, "local.jsonl", 1<<20)
+			return &ArchiveDirector{LocalArchiveManager: local}, err
+		}
+		defer func() { initArchiveDirector = originalInit }()
+
+		batch := newUnsavedMessages(t, 2)
+		msgRepo := new(storagemocks.MessageRepository)
+		msgRepo.On("GetPrunableMessages", mock.Anything, mock.Anything, (*data.Cursor)(nil), pruneBatchSize).Return(batch, &data.Cursor{ID: "one"}, nil).Once()
+		msgRepo.On("GetPrunableMessages", mock.Anything, mock.Anything, mock.Anything, pruneBatchSize).Return([]*data.Message{}, nil, nil).Once()
+
+		err := PruneMessages(context.Background(), createMockDataAccessorWrapper(dataAccessor, msgRepo, nil), getMockedPruneConfig(t))
+		assert.ErrorContains(t, err, "archive commit failed")
+		msgRepo.AssertNotCalled(t, "DeleteMessagesAndJobs", mock.Anything, mock.Anything)
+	})
+
+	t.Run("FetchErrorStillCommitsAndDeletesArchivedWork", func(t *testing.T) {
+		stubJobLookup(t)
+		batch := newUnsavedMessages(t, 2)
+		msgRepo := new(storagemocks.MessageRepository)
+		msgRepo.On("GetPrunableMessages", mock.Anything, mock.Anything, (*data.Cursor)(nil), pruneBatchSize).Return(batch, &data.Cursor{ID: "one"}, nil).Once()
+		msgRepo.On("GetPrunableMessages", mock.Anything, mock.Anything, mock.Anything, pruneBatchSize).Return(nil, nil, assert.AnError).Once()
+		msgRepo.On("DeleteMessagesAndJobs", mock.Anything, messageIDs(batch)).Return(nil).Once()
+
+		err := PruneMessages(context.Background(), createMockDataAccessorWrapper(dataAccessor, msgRepo, nil), getMockedPruneConfig(t))
+		assert.Equal(t, assert.AnError, err)
+		msgRepo.AssertExpectations(t)
 	})
 }

@@ -13,7 +13,6 @@ import (
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/newscred/webhook-broker/storage/data"
-	"github.com/newscred/webhook-broker/utils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 )
@@ -412,56 +411,142 @@ func (m *MockedDataAccessor) GetJobParkingRepository() JobParkingRepository {
 	return args.Get(0).(JobParkingRepository)
 }
 
-func TestGetMessagesFromBeforeDurationThatAreCompletelyDelivered(t *testing.T) {
-	msgRepo := getMessageRepository()
+// collectPrunableMessages walks GetPrunableMessages with the returned cursor until exhausted.
+func collectPrunableMessages(t *testing.T, msgRepo MessageRepository, cutoff time.Time, limit int) []*data.Message {
+	t.Helper()
+	collected := make([]*data.Message, 0)
+	var cursor *data.Cursor
+	for {
+		page, next, err := msgRepo.GetPrunableMessages(context.Background(), cutoff, cursor, limit)
+		assert.Nil(t, err)
+		if len(page) == 0 {
+			assert.Nil(t, next)
+			return collected
+		}
+		assert.LessOrEqual(t, len(page), limit)
+		collected = append(collected, page...)
+		cursor = next
+	}
+}
 
-	t.Run("Success", func(t *testing.T) {
-		t.Parallel()
+// createDeliveredMessageAt creates a dispatched message created at exactly createdAt with all jobs delivered.
+func createDeliveredMessageAt(t *testing.T, createdAt time.Time) *data.Message {
+	t.Helper()
+	msgRepo := getMessageRepository()
+	deliverJobRepo := getDeliverJobRepository()
+	msg, err := data.NewMessage(channelForPrune, producer1, samplePayload, sampleContentType, data.HeadersMap{})
+	assert.Nil(t, err)
+	msg.ReceivedAt = createdAt
+	msg.CreatedAt = createdAt
+	assert.Nil(t, msgRepo.Create(msg))
+	jobs := getPruneDeliveryJobsInFixture(msg)
+	assert.Nil(t, deliverJobRepo.DispatchMessage(msg, jobs...))
+	for index := range jobs {
+		assert.Nil(t, markJobDelivered(deliverJobRepo, jobs[index]))
+	}
+	return msg
+}
+
+func TestGetPrunableMessages(t *testing.T) {
+	msgRepo := getMessageRepository()
+	newFixtureAccessor := func() *MockedDataAccessor {
 		dataAccessor := new(MockedDataAccessor)
 		dataAccessor.On("GetMessageRepository").Return(msgRepo)
 		dataAccessor.On("GetDeliveryJobRepository").Return(getDeliverJobRepository())
 		dataAccessor.On("GetScheduledMessageRepository").Return(getScheduledMessageRepository())
-		msg, _ := SetupPruneableMessageFixture(dataAccessor, channelForPrune, producer1, pruneConsumers, 50)
-		pruneAbleMessages := msgRepo.GetMessagesFromBeforeDurationThatAreCompletelyDelivered(40*time.Second, 1000)
-		assert.Equal(t, 1, len(pruneAbleMessages))
-		assert.Equal(t, msg.MessageID, pruneAbleMessages[0].MessageID)
-		// create such that pagination query gets triggered
-		iterLength := 110
-		msgIds := make([]string, iterLength+1)
-		for i := 0; i < iterLength; i++ {
-			dataAccessor.On("GetScheduledMessageRepository").Return(getScheduledMessageRepository())
-			msg, _ := SetupPruneableMessageFixture(dataAccessor, channelForPrune, producer1, pruneConsumers, 50)
-			msgIds[i] = msg.MessageID
-		}
-		msgIds[iterLength] = pruneAbleMessages[0].MessageID
-		pruneAbleMessages = msgRepo.GetMessagesFromBeforeDurationThatAreCompletelyDelivered(40*time.Second, 1000)
-		// make sure every msg is returned
-		assert.Equal(t, iterLength+1, len(pruneAbleMessages))
-		for index := range pruneAbleMessages {
-			assert.Contains(t, msgIds, pruneAbleMessages[index].MessageID)
-			msgIds = utils.DeleteFromSlice(msgIds, utils.FindIndex(msgIds, pruneAbleMessages[index].MessageID))
-		}
-		assert.Equal(t, 0, len(msgIds))
-		pruneAbleMessages = msgRepo.GetMessagesFromBeforeDurationThatAreCompletelyDelivered(40*time.Second, 10)
-		// First page size is 100, so absolute max of 10 should return 100
-		assert.Equal(t, 100, len(pruneAbleMessages))
+		return dataAccessor
+	}
 
+	t.Run("CursorWalksEveryMessageOnceNewestFirst", func(t *testing.T) {
+		t.Parallel()
+		dataAccessor := newFixtureAccessor()
+		expected := make(map[string]bool)
+		for i := 0; i < 60; i++ {
+			msg, _ := SetupPruneableMessageFixture(dataAccessor, channelForPrune, producer1, pruneConsumers, 50)
+			expected[msg.ID.String()] = true
+		}
+		collected := collectPrunableMessages(t, msgRepo, time.Now().Add(-40*time.Second), 25)
+		seen := make(map[string]bool)
+		for index, msg := range collected {
+			assert.False(t, seen[msg.ID.String()], "message returned twice: %s", msg.ID)
+			seen[msg.ID.String()] = true
+			if index > 0 {
+				prev := collected[index-1]
+				ordered := prev.CreatedAt.After(msg.CreatedAt) || (prev.CreatedAt.Equal(msg.CreatedAt) && prev.ID.String() > msg.ID.String())
+				assert.True(t, ordered, "messages not in (createdAt, id) descending order")
+			}
+		}
+		for id := range expected {
+			assert.True(t, seen[id], "message missing from cursor walk: %s", id)
+		}
 	})
+
+	t.Run("SameCreatedAtIsNeitherSkippedNorRepeated", func(t *testing.T) {
+		t.Parallel()
+		createdAt := time.Now().Add(-2 * time.Hour).Truncate(time.Second)
+		expected := make(map[string]bool)
+		for i := 0; i < 5; i++ {
+			expected[createDeliveredMessageAt(t, createdAt).ID.String()] = true
+		}
+		collected := collectPrunableMessages(t, msgRepo, createdAt, 2)
+		counts := make(map[string]int)
+		for _, msg := range collected {
+			counts[msg.ID.String()]++
+		}
+		for id := range expected {
+			assert.Equal(t, 1, counts[id], "tied message %s returned %d times", id, counts[id])
+		}
+	})
+
+	t.Run("RespectsCutoffAndDeliveryState", func(t *testing.T) {
+		t.Parallel()
+		dataAccessor := newFixtureAccessor()
+		tooNew, _ := SetupPruneableMessageFixture(dataAccessor, channelForPrune, producer1, pruneConsumers, 10)
+		undelivered, err := data.NewMessage(channelForPrune, producer1, samplePayload, sampleContentType, data.HeadersMap{})
+		assert.Nil(t, err)
+		undelivered.ReceivedAt = undelivered.ReceivedAt.Add(-50 * time.Second)
+		undelivered.QuickFix()
+		assert.Nil(t, msgRepo.Create(undelivered))
+		assert.Nil(t, getDeliverJobRepository().DispatchMessage(undelivered, getPruneDeliveryJobsInFixture(undelivered)...))
+		eligible, _ := SetupPruneableMessageFixture(dataAccessor, channelForPrune, producer1, pruneConsumers, 50)
+
+		ids := make(map[string]bool)
+		for _, msg := range collectPrunableMessages(t, msgRepo, time.Now().Add(-40*time.Second), 100) {
+			ids[msg.ID.String()] = true
+		}
+		assert.True(t, ids[eligible.ID.String()])
+		assert.False(t, ids[tooNew.ID.String()], "message newer than cutoff must not be returned")
+		assert.False(t, ids[undelivered.ID.String()], "message with undelivered jobs must not be returned")
+	})
+
+	t.Run("InvalidLimit", func(t *testing.T) {
+		t.Parallel()
+		msgs, cursor, err := msgRepo.GetPrunableMessages(context.Background(), time.Now(), nil, 0)
+		assert.Equal(t, ErrInvalidPruneLimit, err)
+		assert.Nil(t, msgs)
+		assert.Nil(t, cursor)
+	})
+
+	t.Run("CancelledContext", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		msgs, cursor, err := msgRepo.GetPrunableMessages(ctx, time.Now(), nil, 10)
+		assert.ErrorIs(t, err, context.Canceled)
+		assert.Nil(t, msgs)
+		assert.Nil(t, cursor)
+	})
+
 	t.Run("QueryError", func(t *testing.T) {
 		t.Parallel()
-		var buf bytes.Buffer
-		oldLogger := log.Logger
-		log.Logger = log.Output(&buf)
-		defer func() { log.Logger = oldLogger }()
-		errString := "sample select error"
-		expectedErr := errors.New(errString)
+		expectedErr := errors.New("sample select error")
 		db, mock, _ := sqlmock.New()
 		msgRepo := NewMessageRepository(db, NewChannelRepository(testDB), NewProducerRepository(testDB))
 		mock.ExpectQuery("SELECT").WillReturnError(expectedErr)
-		mock.MatchExpectationsInOrder(true)
-		msgs := msgRepo.GetMessagesFromBeforeDurationThatAreCompletelyDelivered(2*time.Second, 1000)
-		assert.Equal(t, 0, len(msgs))
-		assert.Contains(t, buf.String(), errString)
+		msgs, cursor, err := msgRepo.GetPrunableMessages(context.Background(), time.Now(), &data.Cursor{ID: "abc", Timestamp: time.Now()}, 10)
+		assert.Equal(t, expectedErr, err)
+		assert.Nil(t, msgs)
+		assert.Nil(t, cursor)
 		assert.Nil(t, mock.ExpectationsWereMet())
 	})
 }
@@ -473,14 +558,21 @@ func TestDeleteMessageJobs(t *testing.T) {
 		t.Parallel()
 		msg, _ := data.NewMessage(channelForPrune, producer1, samplePayload, sampleContentType, data.HeadersMap{})
 		msg.ReceivedAt = msg.ReceivedAt.Add(-50 * time.Second)
-		msgRepo.Create(msg)
+		msg.QuickFix()
+		assert.Nil(t, msgRepo.Create(msg))
 		jobs := getPruneDeliveryJobsInFixture(msg)
 		deliverJobRepo.DispatchMessage(msg, jobs...)
 		for index := range jobs {
 			markJobDelivered(deliverJobRepo, jobs[index])
 		}
-		pruneAbleMessages := msgRepo.GetMessagesFromBeforeDurationThatAreCompletelyDelivered(40*time.Second, 1000)
-		assert.GreaterOrEqual(t, len(pruneAbleMessages), 1)
+		pruneAbleMessages := make([]*data.Message, 0, 1)
+		for _, candidate := range collectPrunableMessages(t, msgRepo, time.Now().Add(-40*time.Second), 1000) {
+			// Only touch this test's message; other parallel tests share the table.
+			if candidate.ID == msg.ID {
+				pruneAbleMessages = append(pruneAbleMessages, candidate)
+			}
+		}
+		assert.Equal(t, 1, len(pruneAbleMessages))
 		for index := range pruneAbleMessages {
 			d_jobs, _, err := deliverJobRepo.GetJobsForMessage(pruneAbleMessages[index], &data.Pagination{})
 			assert.Nil(t, err)
@@ -675,7 +767,7 @@ func containsMessage(messages []*data.Message, msg *data.Message) bool {
 
 // A message whose only undelivered job is parked must never be a prune candidate: pruning it would lose the
 // message for the paused consumer
-func TestGetMessagesFromBeforeDurationThatAreCompletelyDelivered_ExcludesParked(t *testing.T) {
+func TestGetPrunableMessages_ExcludesParked(t *testing.T) {
 	msgRepo := getMessageRepository()
 	djRepo := getDeliverJobRepository()
 	fixture := newPauseFixture(t, "prune-parked", 2, 0)
@@ -685,7 +777,7 @@ func TestGetMessagesFromBeforeDurationThatAreCompletelyDelivered_ExcludesParked(
 	jobs, _ := dispatchSplit(t, msg, fixture.Consumers, map[string]bool{paused.ID.String(): true})
 	assert.NoError(t, markJobDelivered(djRepo, jobs[0]))
 	assert.Equal(t, delivered.ID, jobs[0].Listener.ID)
-	assert.False(t, containsMessage(msgRepo.GetMessagesFromBeforeDurationThatAreCompletelyDelivered(40*time.Second, 100000), msg),
+	assert.False(t, containsMessage(collectPrunableMessages(t, msgRepo, time.Now().Add(-40*time.Second), 1000), msg),
 		"a message with a parked job must not be pruned")
 
 	resumeConsumerForTest(t, paused)
@@ -694,7 +786,7 @@ func TestGetMessagesFromBeforeDurationThatAreCompletelyDelivered_ExcludesParked(
 	if assert.Equal(t, 1, len(drained)) {
 		assert.NoError(t, markJobDelivered(djRepo, drained[0]))
 	}
-	assert.True(t, containsMessage(msgRepo.GetMessagesFromBeforeDurationThatAreCompletelyDelivered(40*time.Second, 100000), msg),
+	assert.True(t, containsMessage(collectPrunableMessages(t, msgRepo, time.Now().Add(-40*time.Second), 1000), msg),
 		"once drained and delivered the message becomes a prune candidate")
 	// Remove the now prunable message so it can not affect tests that count prune candidates
 	assert.NoError(t, msgRepo.DeleteMessagesAndJobs(context.Background(), []string{msg.ID.String()}))

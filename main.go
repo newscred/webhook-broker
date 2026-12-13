@@ -2,12 +2,14 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"sync"
 	"syscall"
@@ -235,7 +237,11 @@ func pruneMessages(inConfig *config.CLIConfig) {
 		log.Error().Err(err).Msg("could not connect to data storage")
 		exit(11)
 	}
-	err = prune.PruneMessages(dataAccessor, appConfig)
+	// Kubernetes sends SIGTERM on activeDeadlineSeconds and pod eviction; stop cleanly so the archive
+	// written so far is committed and those messages are deleted before the grace period ends.
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+	err = prune.PruneMessages(ctx, dataAccessor, appConfig)
 	if err != nil {
 		log.Error().Err(err).Msg("could not prune messages")
 		exit(12)

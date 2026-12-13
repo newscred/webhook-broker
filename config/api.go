@@ -66,6 +66,9 @@ type MessagePruningConfig interface {
 	GetRemoteFilePrefix() string
 	// GetMaxArchiveFileSizeInMB returns the maximum size of the exported file in MB before it is rotated to a new file
 	GetMaxArchiveFileSizeInMB() uint
+	// GetMaxRunDuration returns the wall-clock budget for a single prune run. When the budget is used up the
+	// run commits what it has archived, deletes those messages and exits cleanly. Zero means unlimited.
+	GetMaxRunDuration() time.Duration
 }
 
 // SeedProducer represents the pre configured producer via configuration

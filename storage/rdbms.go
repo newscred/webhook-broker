@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -439,7 +440,11 @@ var (
 	}
 
 	queryRows = func(db *sql.DB, query string, queryArgs func() []interface{}, scanArgs func() []interface{}) error {
-		rows, err := db.Query(query, queryArgs()...)
+		return queryRowsWithContext(context.Background(), db, query, queryArgs, scanArgs)
+	}
+
+	queryRowsWithContext = func(ctx context.Context, db *sql.DB, query string, queryArgs func() []interface{}, scanArgs func() []interface{}) error {
+		rows, err := db.QueryContext(ctx, query, queryArgs()...)
 		if err != nil {
 			return err
 		}

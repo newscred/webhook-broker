@@ -6,257 +6,205 @@ import (
 	"fmt"
 	"io"
 	"math/rand"
-	"regexp"
+	"strings"
 	"sync"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"gocloud.dev/blob"
+	"gocloud.dev/blob/fileblob"
 	"gocloud.dev/blob/memblob"
 )
 
-// errorWriter is a Writer implementation that always returns an error on Write.
-type errorWriter struct{}
-
-// Write always returns an error and 0 bytes written.
-func (e *errorWriter) Write(p []byte) (n int, err error) {
-	return 0, errors.New("error on write")
+// errorWriter is a Writer implementation that fails on Write and/or Close.
+type errorWriter struct {
+	failWrite bool
+	failClose bool
 }
 
-// Close does nothing and returns nil.
+func (e *errorWriter) Write(p []byte) (n int, err error) {
+	if e.failWrite {
+		return 0, errors.New("error on write")
+	}
+	return len(p), nil
+}
+
 func (e *errorWriter) Close() error {
+	if e.failClose {
+		return errors.New("error on close")
+	}
 	return nil
 }
 
 type errorBucket struct {
 	Bucket
 	errOnNewWriter bool
-	errOnCopy      bool
-	errOnExists    bool
 	errOnWrite     bool
+	errOnClose     bool
 }
 
 func (e errorBucket) NewWriter(ctx context.Context, key string, opts *blob.WriterOptions) (Writer, error) {
 	if e.errOnNewWriter {
 		return nil, errors.New("error on new writer")
 	}
-	if e.errOnWrite {
-		return &errorWriter{}, nil // Return erroring writer
+	if e.errOnWrite || e.errOnClose {
+		return &errorWriter{failWrite: e.errOnWrite, failClose: e.errOnClose}, nil
 	}
 	return e.Bucket.NewWriter(ctx, key, opts)
 }
 
-func (e errorBucket) Copy(ctx context.Context, dstKey, srcKey string, opts *blob.CopyOptions) error {
-	if e.errOnCopy {
-		return errors.New("error on copy")
-	}
-	return e.Bucket.Copy(ctx, dstKey, srcKey, opts)
+func readObject(t *testing.T, bucket *blob.Bucket, key string) string {
+	t.Helper()
+	content, err := bucket.ReadAll(context.Background(), key)
+	assert.Nil(t, err)
+	return string(content)
 }
 
-func (e errorBucket) Exists(ctx context.Context, key string) (bool, error) {
-	if e.errOnExists {
-		return false, errors.New("error on exists")
+func listKeys(t *testing.T, bucket *blob.Bucket) []string {
+	t.Helper()
+	keys := make([]string, 0)
+	iter := bucket.List(nil)
+	for {
+		obj, err := iter.Next(context.Background())
+		if err == io.EOF {
+			return keys
+		}
+		assert.Nil(t, err)
+		keys = append(keys, obj.Key)
 	}
-	return e.Bucket.Exists(ctx, key)
 }
 
 func TestArchiveWriteManager(t *testing.T) {
 	t.Parallel()
 
-	getBothBucket := func() (Bucket, *blob.Bucket) {
-		memBucket := memblob.OpenBucket(nil)
-		return NewBlobBucket(memBucket), memBucket
-	}
-
-	getBucket := func() Bucket {
-		bucket, _ := getBothBucket()
-		return bucket
-	}
-
 	objectName := "test_archive.jsonl"
-	maxSize := int64(1024) // 1 KB for testing
+	maxSize := int64(1024)
 
-	t.Run("Success", func(t *testing.T) {
-		t.Parallel() // Add t.Parallel() here
-		bucket, memBucket := getBothBucket()
-		rm, err := NewArchiveWriteManager(bucket, objectName, maxSize)
-		if err != nil {
-			t.Fatal(err)
-		}
+	t.Run("SegmentIsOnlyPublishedOnCommit", func(t *testing.T) {
+		t.Parallel()
+		memBucket := memblob.OpenBucket(nil)
+		rm, err := NewArchiveWriteManager(NewBlobBucket(memBucket), objectName, maxSize)
+		assert.Nil(t, err)
 
-		// Generate random JSON strings
-		jsonData := generateRandomJSON(maxSize/2, 10) // Half the maxSize, 10 lines
+		_, err = rm.Write(context.Background(), "line-1\n")
+		assert.Nil(t, err)
+		exists, err := memBucket.Exists(context.Background(), "test_archive_00000.jsonl")
+		assert.Nil(t, err)
+		assert.False(t, exists, "segment must not be visible before commit")
 
-		// Write data in parallel
+		assert.Nil(t, rm.Commit())
+		assert.Equal(t, "line-1\n", readObject(t, memBucket, "test_archive_00000.jsonl"))
+	})
+
+	t.Run("RotatesIntoNumberedSegments", func(t *testing.T) {
+		t.Parallel()
+		memBucket := memblob.OpenBucket(nil)
+		rm, err := NewArchiveWriteManager(NewBlobBucket(memBucket), objectName, maxSize)
+		assert.Nil(t, err)
+
+		first := strings.Repeat("a", int(maxSize)) + "\n"
+		_, err = rm.Write(context.Background(), first)
+		assert.Nil(t, err)
+		assert.True(t, rm.ShouldCommit())
+		assert.Nil(t, rm.Commit())
+		assert.False(t, rm.ShouldCommit())
+
+		_, err = rm.Write(context.Background(), "second\n")
+		assert.Nil(t, err)
+		assert.False(t, rm.ShouldCommit())
+		assert.Nil(t, rm.Close())
+
+		assert.ElementsMatch(t, []string{"test_archive_00000.jsonl", "test_archive_00001.jsonl"}, listKeys(t, memBucket))
+		assert.Equal(t, first, readObject(t, memBucket, "test_archive_00000.jsonl"))
+		assert.Equal(t, "second\n", readObject(t, memBucket, "test_archive_00001.jsonl"))
+	})
+
+	t.Run("CommitWithoutWritesIsNoop", func(t *testing.T) {
+		t.Parallel()
+		memBucket := memblob.OpenBucket(nil)
+		rm, err := NewArchiveWriteManager(NewBlobBucket(memBucket), objectName, maxSize)
+		assert.Nil(t, err)
+		assert.False(t, rm.ShouldCommit())
+		assert.Nil(t, rm.Commit())
+		assert.Nil(t, rm.Close())
+		assert.Empty(t, listKeys(t, memBucket))
+	})
+
+	t.Run("ConcurrentWritesAreAllPersisted", func(t *testing.T) {
+		t.Parallel()
+		memBucket := memblob.OpenBucket(nil)
+		rm, err := NewArchiveWriteManager(NewBlobBucket(memBucket), objectName, 1<<20)
+		assert.Nil(t, err)
+		lines := generateRandomJSON(64, 20)
 		var wg sync.WaitGroup
-		for _, jsonStr := range jsonData {
+		for _, line := range lines {
 			wg.Add(1)
 			go func(str string) {
 				defer wg.Done()
-				_, err := rm.Write(context.Background(), str)
-				if err != nil {
-					t.Errorf("Write error: %v", err)
-				}
-			}(jsonStr)
+				_, writeErr := rm.Write(context.Background(), str+"\n")
+				assert.Nil(t, writeErr)
+			}(line)
 		}
 		wg.Wait()
-
-		// Close to wait for any in-flight background rotations to complete
-		if err := rm.Close(); err != nil {
-			t.Fatal(err)
-		}
-
-		// Check if rotation happened
-		ctx := context.Background()
-		exists, err := bucket.Exists(ctx, objectName)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !exists {
-			t.Error("Original object does not exist")
-		}
-
-		// Check if a rotated object exists
-		iter := memBucket.List(nil)
-		rotatedObjectFound := false
-		regex, err := regexp.Compile(`test_archive_[0-9]+\.jsonl`)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for {
-			obj, err := iter.Next(ctx)
-			if err == io.EOF {
-				break
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			if regex.MatchString(obj.Key) {
-				rotatedObjectFound = true
-				break
-			}
-		}
-		if !rotatedObjectFound {
-			t.Error("Rotated object not found")
+		assert.Nil(t, rm.Close())
+		content := readObject(t, memBucket, "test_archive_00000.jsonl")
+		for _, line := range lines {
+			assert.Contains(t, content, line)
 		}
 	})
 
-	t.Run("ExistingObject", func(t *testing.T) {
+	t.Run("CancelledContextStillCommits", func(t *testing.T) {
 		t.Parallel()
+		// fileblob refuses to publish on Close if the writer's context is cancelled; the manager must detach it.
+		fileBucket, err := fileblob.OpenBucket(t.TempDir(), &fileblob.Options{NoTempDir: true})
+		assert.Nil(t, err)
+		defer fileBucket.Close()
+		rm, err := NewArchiveWriteManager(NewBlobBucket(fileBucket), objectName, maxSize)
+		assert.Nil(t, err)
 
-		// Use a different object name for this test case
-		existingObjectName := "existing_object.jsonl"
-
-		// Create an existing object in the bucket
-		ctx := context.Background()
-		bucket := getBucket()
-		existingWriter, err := bucket.NewWriter(ctx, existingObjectName, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, err = existingWriter.Write([]byte("existing content"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := existingWriter.Close(); err != nil {
-			t.Fatal(err)
-		}
-
-		rm, err := NewArchiveWriteManager(bucket, existingObjectName, maxSize)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer rm.Close()
-
-		// Verify that currentSize is initialized correctly
-		if rm.currentSize != 16 { // Size of "existing content"
-			t.Errorf("Expected currentSize to be 16, got %d", rm.currentSize)
-		}
+		ctx, cancel := context.WithCancel(context.Background())
+		_, err = rm.Write(ctx, "survives-cancel\n")
+		assert.Nil(t, err)
+		cancel()
+		assert.Nil(t, rm.Commit())
+		assert.Equal(t, "survives-cancel\n", readObject(t, fileBucket, "test_archive_00000.jsonl"))
 	})
 
 	t.Run("WriteError", func(t *testing.T) {
-		t.Parallel() // Add t.Parallel() here
-		rm, err := NewArchiveWriteManager(errorBucket{Bucket: getBucket(), errOnWrite: true}, objectName, maxSize)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer rm.Close()
-
-		// Generate random JSON strings
-		jsonData := generateRandomJSON(maxSize/2, 10) // Half the maxSize, 10 lines
-		rm.Close()
-		// Write data in parallel
-		var wg sync.WaitGroup
-		for _, jsonStr := range jsonData {
-			wg.Add(1)
-			go func(str string) {
-				defer wg.Done()
-				_, err := rm.Write(context.Background(), str)
-				if err == nil {
-					t.Errorf("Write should have failed")
-				}
-			}(jsonStr)
-		}
-		wg.Wait()
+		t.Parallel()
+		rm, err := NewArchiveWriteManager(errorBucket{Bucket: NewBlobBucket(memblob.OpenBucket(nil)), errOnWrite: true}, objectName, maxSize)
+		assert.Nil(t, err)
+		_, err = rm.Write(context.Background(), "line\n")
+		assert.ErrorContains(t, err, "error on write")
 	})
 
 	t.Run("NewWriterError", func(t *testing.T) {
-		t.Parallel() // Add t.Parallel() here
-		rm, err := NewArchiveWriteManager(errorBucket{Bucket: getBucket(), errOnNewWriter: true}, objectName, maxSize)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer rm.Close()
-
-		// Generate random JSON strings
-		jsonData := generateRandomJSON(maxSize/2, 10) // Half the maxSize, 10 lines
-
-		// Write data in parallel
-		var wg sync.WaitGroup
-		for _, jsonStr := range jsonData {
-			wg.Add(1)
-			go func(str string) {
-				defer wg.Done()
-				_, err := rm.Write(context.Background(), str)
-				if err == nil {
-					t.Errorf("Write should have failed")
-				}
-			}(jsonStr)
-		}
-		wg.Wait()
+		t.Parallel()
+		rm, err := NewArchiveWriteManager(errorBucket{Bucket: NewBlobBucket(memblob.OpenBucket(nil)), errOnNewWriter: true}, objectName, maxSize)
+		assert.Nil(t, err)
+		_, err = rm.Write(context.Background(), "line\n")
+		assert.ErrorContains(t, err, "error on new writer")
+		assert.Nil(t, rm.Commit())
 	})
 
-	t.Run("RotateError", func(t *testing.T) {
-		t.Parallel() // Add t.Parallel() here
-		rm, err := NewArchiveWriteManager(errorBucket{Bucket: getBucket(), errOnCopy: true}, objectName, maxSize)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer rm.Close()
-
-		// Generate random JSON strings
-		jsonData := generateRandomJSON(maxSize, 10) // Half the maxSize, 10 lines
-
-		// Write data in parallel
-		var wg sync.WaitGroup
-		for _, jsonStr := range jsonData {
-			wg.Add(1)
-			go func(str string) {
-				defer wg.Done()
-				_, err := rm.Write(context.Background(), str)
-				if err != nil {
-					t.Errorf("Write error: %v", err)
-				}
-			}(jsonStr)
-		}
-		wg.Wait()
+	t.Run("CommitError", func(t *testing.T) {
+		t.Parallel()
+		rm, err := NewArchiveWriteManager(errorBucket{Bucket: NewBlobBucket(memblob.OpenBucket(nil)), errOnClose: true}, objectName, maxSize)
+		assert.Nil(t, err)
+		_, err = rm.Write(context.Background(), "line\n")
+		assert.Nil(t, err)
+		err = rm.Commit()
+		assert.ErrorContains(t, err, "test_archive_00000.jsonl")
+		assert.ErrorContains(t, err, "error on close")
+		// The failed segment is abandoned; the next write starts a fresh one.
+		assert.Nil(t, rm.Commit())
+		assert.Equal(t, "test_archive_00001.jsonl", rm.segmentObjectName(rm.segment))
 	})
 
-	t.Run("ExistsError", func(t *testing.T) {
-		t.Parallel() // Add t.Parallel() here
-		_, err := NewArchiveWriteManager(errorBucket{Bucket: getBucket(), errOnExists: true}, objectName, maxSize)
-		if err == nil {
-			t.Fatal("Expected error for bucket.Exists, got nil")
-		}
+	t.Run("NilBucket", func(t *testing.T) {
+		t.Parallel()
+		_, err := NewArchiveWriteManager(nil, objectName, maxSize)
+		assert.NotNil(t, err)
 	})
 }
 
@@ -265,9 +213,9 @@ func generateRandomJSON(size int64, numLines int) []string {
 	for i := 0; i < numLines; i++ {
 		str := make([]rune, size/2)
 		for j := range str {
-			str[j] = rune(rand.Intn(0x10000))
+			str[j] = rune('a' + rand.Intn(26))
 		}
-		jsonData[i] = fmt.Sprintf(`{"line": "%s"}`, string(str))
+		jsonData[i] = fmt.Sprintf(`{"line": %d, "data": "%s"}`, i, string(str))
 	}
 	return jsonData
 }

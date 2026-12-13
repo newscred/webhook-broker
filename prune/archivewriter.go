@@ -2,13 +2,11 @@ package prune
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"path/filepath"
 	"sync"
-	"time"
-
-	"github.com/rs/zerolog/log"
 
 	"gocloud.dev/blob"
 	_ "gocloud.dev/blob/fileblob"
@@ -55,116 +53,89 @@ func NewBlobBucket(bucket *blob.Bucket) Bucket {
 	return &blobBucket{bucket}
 }
 
-// ArchiveWriteManager handles file rotation for cloud storage.
+// ArchiveWriteManager writes archive lines into a sequence of segment objects named
+// `<base>_<NNNNN><ext>`. Blob writers only publish an object when they are closed, so a segment is durable
+// only after Commit returns nil. Callers must not delete the archived source rows before that point;
+// anything written to an uncommitted segment is lost if the process dies.
 type ArchiveWriteManager struct {
 	bucket      Bucket
 	objectName  string
 	maxSize     int64
 	currentSize int64
+	segment     int
 	mu          sync.Mutex
 	writer      Writer
-	wg          sync.WaitGroup
 }
 
-// NewArchiveWriteManager creates a new RotationManager.
+// NewArchiveWriteManager creates a manager writing segments derived from objectName. A segment is
+// reported as full (see ShouldCommit) once it reaches maxSize bytes.
 func NewArchiveWriteManager(bucket Bucket, objectName string, maxSize int64) (*ArchiveWriteManager, error) {
-	rm := &ArchiveWriteManager{
+	if bucket == nil {
+		return nil, errors.New("archive bucket is required")
+	}
+	return &ArchiveWriteManager{
 		bucket:     bucket,
 		objectName: objectName,
 		maxSize:    maxSize,
-	}
-
-	// Initialize currentSize using reader
-	ctx := context.Background()
-	r, err := bucket.NewReader(ctx, objectName, nil)
-	exists, exists_err := bucket.Exists(ctx, objectName)
-	if exists_err != nil {
-		return nil, fmt.Errorf("failed to check if object exists: %w", exists_err)
-	}
-	if err != nil && exists {
-		return nil, fmt.Errorf("failed to create reader: %w", err)
-	}
-	if err == nil {
-		defer r.Close()
-		rm.currentSize = r.Size()
-	}
-
-	return rm, nil
+	}, nil
 }
 
-// Write writes the given JSON string to the current object.
-// It handles rotation if the maximum size is exceeded.
+func (rm *ArchiveWriteManager) segmentObjectName(segment int) string {
+	fileExt := filepath.Ext(rm.objectName)
+	baseName := rm.objectName[0 : len(rm.objectName)-len(fileExt)]
+	return fmt.Sprintf("%s_%05d%s", baseName, segment, fileExt)
+}
+
+// Write appends jsonStr to the current segment, opening a new segment if none is open. The segment writer
+// is detached from ctx cancellation so that a cancelled run can still commit what it has written.
 func (rm *ArchiveWriteManager) Write(ctx context.Context, jsonStr string) (int, error) {
 	rm.mu.Lock()
 	defer rm.mu.Unlock()
 
 	if rm.writer == nil {
-		// If no writer exists, create a new one
-		var err error
-		rm.writer, err = rm.bucket.NewWriter(ctx, rm.objectName, nil)
+		writer, err := rm.bucket.NewWriter(context.WithoutCancel(ctx), rm.segmentObjectName(rm.segment), nil)
 		if err != nil {
 			return 0, fmt.Errorf("failed to create writer: %w", err)
 		}
-		rm.currentSize = 0 // Reset size for the new object
+		rm.writer = writer
+		rm.currentSize = 0
 	}
 
 	n, err := rm.writer.Write([]byte(jsonStr))
+	rm.currentSize += int64(n)
 	if err != nil {
 		return n, fmt.Errorf("failed to write to object: %w", err)
 	}
-	rm.currentSize += int64(n)
-
-	if rm.currentSize >= rm.maxSize {
-		// Initiate rotation in the background
-		rm.wg.Add(1)
-		go rm.rotateInBackground(ctx)
-	}
-
 	return n, nil
 }
 
-// rotateInBackground performs the object rotation in a separate goroutine.
-func (rm *ArchiveWriteManager) rotateInBackground(ctx context.Context) {
-	defer rm.wg.Done()
-	rm.mu.Lock() // Lock to prevent concurrent rotations
-	defer rm.mu.Unlock()
-
-	// Close the current writer before rotating
-	if rm.writer != nil {
-		if err := rm.writer.Close(); err != nil {
-			log.Error().Err(err).Msg("failed to close writer")
-			return
-		}
-		rm.writer = nil
-	}
-
-	if err := rm.rotate(ctx); err != nil {
-		log.Error().Err(err).Msg("failed to rotate object")
-	}
-}
-
-// rotate performs the actual object rotation.
-func (rm *ArchiveWriteManager) rotate(ctx context.Context) error {
-	// Extract file extension
-	fileExt := filepath.Ext(rm.objectName)
-	baseName := rm.objectName[0 : len(rm.objectName)-len(fileExt)]
-
-	// Create new object name with timestamp before extension
-	newObjectName := fmt.Sprintf("%s_%d%s", baseName, time.Now().Unix(), fileExt)
-	if err := rm.bucket.Copy(ctx, newObjectName, rm.objectName, nil); err != nil {
-		return fmt.Errorf("failed to copy object: %w", err)
-	}
-
-	return nil
-}
-
-// Close waits for any in-flight rotations to complete, then closes the underlying writer.
-func (rm *ArchiveWriteManager) Close() error {
-	rm.wg.Wait()
+// ShouldCommit reports whether the open segment has reached the configured maximum size.
+func (rm *ArchiveWriteManager) ShouldCommit() bool {
 	rm.mu.Lock()
 	defer rm.mu.Unlock()
-	if rm.writer != nil {
-		return rm.writer.Close()
+	return rm.writer != nil && rm.currentSize >= rm.maxSize
+}
+
+// Commit closes the open segment, making it durable, and arranges for the next Write to start a new
+// segment. It is a no-op when no segment is open. On error the segment must be treated as not archived.
+func (rm *ArchiveWriteManager) Commit() error {
+	rm.mu.Lock()
+	defer rm.mu.Unlock()
+	if rm.writer == nil {
+		return nil
+	}
+	name := rm.segmentObjectName(rm.segment)
+	err := rm.writer.Close()
+	rm.writer = nil
+	rm.currentSize = 0
+	rm.segment++
+	if err != nil {
+		return fmt.Errorf("failed to commit archive segment %s: %w", name, err)
 	}
 	return nil
+}
+
+// Close commits any open segment.
+func (rm *ArchiveWriteManager) Close() error {
+	return rm.Commit()
 }
