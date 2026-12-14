@@ -10,6 +10,7 @@ import (
 	"github.com/newscred/webhook-broker/config"
 	"github.com/newscred/webhook-broker/storage"
 	"github.com/newscred/webhook-broker/storage/data"
+	"github.com/rs/xid"
 	"github.com/rs/zerolog/log"
 	"gocloud.dev/blob"
 )
@@ -45,9 +46,15 @@ func (director *ArchiveDirector) Close() {
 	}
 }
 
-func buildRemoteObjectName(pruneConfig config.MessagePruningConfig) string {
+// buildArchiveBaseName returns `<node>_<utc timestamp>_<runID>`. The run ID keeps runs that start in the
+// same second with the same export node name from writing (and overwriting) the same objects.
+func buildArchiveBaseName(pruneConfig config.MessagePruningConfig, runID string) string {
 	now := time.Now().UTC().Format("2006_01_02T15_04_05Z")
-	objectName := fmt.Sprintf("%s_%s.jsonl", pruneConfig.GetExportNodeName(), now)
+	return fmt.Sprintf("%s_%s_%s", pruneConfig.GetExportNodeName(), now, runID)
+}
+
+func buildRemoteObjectName(pruneConfig config.MessagePruningConfig, runID string) string {
+	objectName := buildArchiveBaseName(pruneConfig, runID) + ".jsonl"
 	if len(pruneConfig.GetRemoteFilePrefix()) > 0 {
 		objectName = fmt.Sprintf("%s/%s", pruneConfig.GetRemoteFilePrefix(), objectName)
 	}
@@ -55,10 +62,11 @@ func buildRemoteObjectName(pruneConfig config.MessagePruningConfig) string {
 }
 
 var (
-	initLocalArchiveManager = func(pruneConfig config.MessagePruningConfig) (*ArchiveWriteManager, error) {
-		now := time.Now().UTC().Format("2006_01_02T15_04_05Z")
+	newRunID = func() string { return xid.New().String() }
+
+	initLocalArchiveManager = func(pruneConfig config.MessagePruningConfig, runID string) (*ArchiveWriteManager, error) {
 		dirPath := fmt.Sprintf("file://%s/%s", pruneConfig.GetExportPath(), pruneConfig.GetRemoteFilePrefix())
-		objectName := fmt.Sprintf("local_%s_%s.jsonl", pruneConfig.GetExportNodeName(), now)
+		objectName := "local_" + buildArchiveBaseName(pruneConfig, runID) + ".jsonl"
 		log.Info().Msgf("Local archive path: %s, object name: %s", dirPath, objectName)
 		fileBucket, err := blob.OpenBucket(context.Background(), dirPath+"?no_tmp_dir=1")
 		if err != nil {
@@ -69,11 +77,11 @@ var (
 			objectName, int64(pruneConfig.GetMaxArchiveFileSizeInMB())*1024*1024)
 	}
 
-	initRemoteArchiveManager = func(pruneConfig config.MessagePruningConfig) (*ArchiveWriteManager, error) {
+	initRemoteArchiveManager = func(pruneConfig config.MessagePruningConfig, runID string) (*ArchiveWriteManager, error) {
 		if pruneConfig.GetRemoteExportURL() == nil {
 			return nil, nil
 		}
-		objectName := buildRemoteObjectName(pruneConfig)
+		objectName := buildRemoteObjectName(pruneConfig, runID)
 		ctx := context.Background()
 		var bucket *blob.Bucket
 		var err error
@@ -85,12 +93,14 @@ var (
 	}
 
 	initArchiveDirector = func(config config.MessagePruningConfig) (*ArchiveDirector, error) {
-		localArchiveManager, err := initLocalArchiveManager(config)
+		runID := newRunID()
+		log.Info().Str("runId", runID).Msg("Initializing prune archive")
+		localArchiveManager, err := initLocalArchiveManager(config, runID)
 		if err != nil {
 			return nil, err
 		}
 		log.Info().Msg("Local archive manager initialized")
-		remoteArchiveManager, err := initRemoteArchiveManager(config)
+		remoteArchiveManager, err := initRemoteArchiveManager(config, runID)
 		if err != nil {
 			return nil, err
 		}
@@ -199,6 +209,10 @@ type pruneRun struct {
 	batches        int
 	archived       int
 	deleted        int
+	// Delete failures after a successful commit do not stop the run; they are summarized in finish.
+	deleteFailedChunks   int
+	deleteFailedMessages int
+	firstDeleteErr       error
 }
 
 func (run *pruneRun) execute(ctx context.Context) error {
@@ -215,8 +229,7 @@ func (run *pruneRun) execute(ctx context.Context) error {
 			if ctx.Err() != nil {
 				return run.finish(stopReasonFor(ctx), nil)
 			}
-			log.Error().Err(err).Msg("failed to load messages to prune")
-			return run.finish(stopReasonError, err)
+			return run.finish(stopReasonError, fmt.Errorf("failed to load messages to prune: %w", err))
 		}
 		if len(messages) == 0 {
 			log.Info().Dur("fetchDuration", fetchDuration).Msg("No messages to prune")
@@ -244,7 +257,6 @@ func (run *pruneRun) archiveBatch(messages []*data.Message, fetchDuration time.D
 	// archived payload keeps its shape.
 	jobsByMessage, err := getJobsForMessages(run.dataAccessor, messageIDs)
 	if err != nil {
-		log.Error().Err(err).Msg("failed to batch-load jobs for messages to archive")
 		return err
 	}
 	jobCount := 0
@@ -256,9 +268,7 @@ func (run *pruneRun) archiveBatch(messages []*data.Message, fetchDuration time.D
 		jobCount += len(jobs)
 		log.Debug().Msgf("Archiving message %s with %d jobs", message.ID, len(jobs))
 		if archiveErr := archiveMessage(message, jobs, run.director); archiveErr != nil {
-			err := fmt.Errorf("failed to archive message %s: %w", message.ID, archiveErr)
-			log.Error().Err(err).Msg("failed to archive message")
-			return err
+			return fmt.Errorf("failed to archive message %s: %w", message.ID, archiveErr)
 		}
 		run.pendingDeletes = append(run.pendingDeletes, message.ID.String())
 		run.archived++
@@ -281,46 +291,74 @@ func (run *pruneRun) archiveBatch(messages []*data.Message, fetchDuration time.D
 
 // commit makes the open archive segments durable and only then deletes the messages they contain. If the
 // archive cannot be committed the pending messages are forgotten (left in the database) so that they are
-// never deleted without a durable archive; the next run archives them again.
+// never deleted without a durable archive; the next run archives them again. A failed delete chunk is
+// logged and skipped: its messages stay in the database (and are re-archived next run) while the remaining
+// chunks are still deleted. Only an archive commit failure is returned.
 func (run *pruneRun) commit() error {
 	commitStart := time.Now()
 	if err := run.director.Commit(); err != nil {
 		left := len(run.pendingDeletes)
 		run.pendingDeletes = nil
-		log.Error().Err(err).Int("messagesLeftInDB", left).Msg("failed to commit archive; skipping delete")
 		return fmt.Errorf("archive commit failed, left %d archived messages in the database: %w", left, err)
 	}
 	deletedNow := 0
 	msgRepo := run.dataAccessor.GetMessageRepository()
-	for len(run.pendingDeletes) > 0 {
-		chunk := run.pendingDeletes[:min(deleteChunkSize, len(run.pendingDeletes))]
+	for start := 0; start < len(run.pendingDeletes); start += deleteChunkSize {
+		chunk := run.pendingDeletes[start:min(start+deleteChunkSize, len(run.pendingDeletes))]
 		// Not the run context: once the archive is committed the delete must still run while stopping.
 		if err := msgRepo.DeleteMessagesAndJobs(context.Background(), chunk); err != nil {
-			left := len(run.pendingDeletes)
-			run.pendingDeletes = nil
-			log.Error().Err(err).Int("messagesLeftInDB", left).Msg("failed to delete messages in batch")
-			return fmt.Errorf("failed to delete %d archived messages: %w", left, err)
+			// e.g. a message picked up a job_parking row (ON DELETE RESTRICT) after it was fetched.
+			log.Warn().Err(err).Int("messages", len(chunk)).Str("firstMessageId", chunk[0]).Msg("failed to delete archived messages chunk; leaving them in the database")
+			run.deleteFailedChunks++
+			run.deleteFailedMessages += len(chunk)
+			if run.firstDeleteErr == nil {
+				run.firstDeleteErr = err
+			}
+			continue
 		}
 		deletedNow += len(chunk)
 		run.deleted += len(chunk)
-		run.pendingDeletes = run.pendingDeletes[len(chunk):]
 	}
+	run.pendingDeletes = nil
 	if deletedNow > 0 {
 		log.Info().Int("deleted", deletedNow).Dur("duration", time.Since(commitStart)).Msg("Committed prune archive and deleted messages")
 	}
 	return nil
 }
 
-// finish commits outstanding work and logs the run summary. cause is returned unchanged when the final
-// commit succeeds, so callers can compare it directly.
+func (run *pruneRun) deleteError() error {
+	if run.firstDeleteErr == nil {
+		return nil
+	}
+	return fmt.Errorf("failed to delete %d archived messages in %d chunk(s); they remain in the database: %w",
+		run.deleteFailedMessages, run.deleteFailedChunks, run.firstDeleteErr)
+}
+
+// finish commits outstanding work, logs the run summary (the single place a run's error is logged) and
+// returns the run's error. cause is returned unchanged when nothing else failed, so callers can compare it.
 func (run *pruneRun) finish(reason string, cause error) error {
 	var commitErr error
 	if len(run.pendingDeletes) > 0 || cause == nil {
 		commitErr = run.commit()
 	}
+	errs := make([]error, 0, 3)
+	for _, err := range []error{cause, commitErr, run.deleteError()} {
+		if err != nil {
+			errs = append(errs, err)
+		}
+	}
+	var runErr error
+	switch len(errs) {
+	case 0:
+	case 1:
+		runErr = errs[0]
+	default:
+		runErr = errors.Join(errs...)
+	}
+
 	event := log.Info()
-	if cause != nil || commitErr != nil {
-		event = log.Error().Err(errors.Join(cause, commitErr))
+	if runErr != nil {
+		event = log.Error().Err(runErr)
 	} else if reason == stopReasonCancelled {
 		event = log.Warn()
 	}
@@ -329,16 +367,10 @@ func (run *pruneRun) finish(reason string, cause error) error {
 		Int("batches", run.batches).
 		Int("archived", run.archived).
 		Int("deleted", run.deleted).
+		Int("deleteFailed", run.deleteFailedMessages).
 		Dur("duration", time.Since(run.startedAt)).
 		Msg("Prune run finished")
-	switch {
-	case commitErr == nil:
-		return cause
-	case cause == nil:
-		return commitErr
-	default:
-		return errors.Join(cause, commitErr)
-	}
+	return runErr
 }
 
 func stopReasonFor(ctx context.Context) string {

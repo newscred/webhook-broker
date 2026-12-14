@@ -241,6 +241,11 @@ func pruneMessages(inConfig *config.CLIConfig) {
 	// written so far is committed and those messages are deleted before the grace period ends.
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
+	go func() {
+		// Restore default signal handling after the first signal so a second one can force-exit.
+		<-ctx.Done()
+		stop()
+	}()
 	err = prune.PruneMessages(ctx, dataAccessor, appConfig)
 	if err != nil {
 		log.Error().Err(err).Msg("could not prune messages")

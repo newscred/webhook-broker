@@ -184,6 +184,21 @@ func TestPruneMessages(t *testing.T) {
 	assert.Len(t, msgs, 0)
 }
 
+func TestArchiveObjectNamesAreRunUnique(t *testing.T) {
+	pruneConfig := getMockedPruneConfig(t)
+	first, err := initArchiveDirector(pruneConfig)
+	assert.Nil(t, err)
+	defer first.Close()
+	second, err := initArchiveDirector(pruneConfig)
+	assert.Nil(t, err)
+	defer second.Close()
+
+	assert.NotEqual(t, first.LocalArchiveManager.objectName, second.LocalArchiveManager.objectName)
+	assert.NotEqual(t, first.RemoteArchiveManager.objectName, second.RemoteArchiveManager.objectName)
+	// Local and remote objects of one run share the same base name (and run ID).
+	assert.Equal(t, "local_"+filepath.Base(first.RemoteArchiveManager.objectName), first.LocalArchiveManager.objectName)
+}
+
 func TestArchiveDirector_Close(t *testing.T) {
 	t.Run("RemoteArchiveManagerNotNil", func(t *testing.T) {
 		pruneConfig := getMockedPruneConfig(t)
@@ -335,6 +350,27 @@ func TestPruneRun(t *testing.T) {
 		msgRepo.AssertNotCalled(t, "DeleteMessagesAndJobs", mock.Anything, mock.Anything)
 	})
 
+	t.Run("FailedDeleteChunkIsSkippedAndRunContinues", func(t *testing.T) {
+		stubJobLookup(t)
+		originalMax, originalChunk := maxUncommittedMessages, deleteChunkSize
+		maxUncommittedMessages, deleteChunkSize = 2, 1
+		defer func() { maxUncommittedMessages, deleteChunkSize = originalMax, originalChunk }()
+
+		batchOne, batchTwo := newUnsavedMessages(t, 2), newUnsavedMessages(t, 1)
+		msgRepo := new(storagemocks.MessageRepository)
+		msgRepo.On("GetPrunableMessages", mock.Anything, mock.Anything, (*data.Cursor)(nil), pruneBatchSize).Return(batchOne, &data.Cursor{ID: "one"}, nil).Once()
+		msgRepo.On("GetPrunableMessages", mock.Anything, mock.Anything, &data.Cursor{ID: "one"}, pruneBatchSize).Return(batchTwo, &data.Cursor{ID: "two"}, nil).Once()
+		msgRepo.On("GetPrunableMessages", mock.Anything, mock.Anything, &data.Cursor{ID: "two"}, pruneBatchSize).Return([]*data.Message{}, nil, nil).Once()
+		msgRepo.On("DeleteMessagesAndJobs", mock.Anything, messageIDs(batchOne)[:1]).Return(nil).Once()
+		msgRepo.On("DeleteMessagesAndJobs", mock.Anything, messageIDs(batchOne)[1:]).Return(assert.AnError).Once()
+		msgRepo.On("DeleteMessagesAndJobs", mock.Anything, messageIDs(batchTwo)).Return(nil).Once()
+
+		err := PruneMessages(context.Background(), createMockDataAccessorWrapper(dataAccessor, msgRepo, nil), getMockedPruneConfig(t))
+		assert.ErrorIs(t, err, assert.AnError)
+		assert.ErrorContains(t, err, "failed to delete 1 archived messages in 1 chunk(s)")
+		msgRepo.AssertExpectations(t)
+	})
+
 	t.Run("FetchErrorStillCommitsAndDeletesArchivedWork", func(t *testing.T) {
 		stubJobLookup(t)
 		batch := newUnsavedMessages(t, 2)
@@ -344,7 +380,8 @@ func TestPruneRun(t *testing.T) {
 		msgRepo.On("DeleteMessagesAndJobs", mock.Anything, messageIDs(batch)).Return(nil).Once()
 
 		err := PruneMessages(context.Background(), createMockDataAccessorWrapper(dataAccessor, msgRepo, nil), getMockedPruneConfig(t))
-		assert.Equal(t, assert.AnError, err)
+		assert.ErrorIs(t, err, assert.AnError)
+		assert.ErrorContains(t, err, "failed to load messages to prune")
 		msgRepo.AssertExpectations(t)
 	})
 }
