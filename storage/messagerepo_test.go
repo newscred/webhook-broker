@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"regexp"
 	"testing"
 	"time"
 
@@ -767,6 +768,25 @@ func containsMessage(messages []*data.Message, msg *data.Message) bool {
 
 // A message whose only undelivered job is parked must never be a prune candidate: pruning it would lose the
 // message for the paused consumer
+func TestPruneScanChecksJobsPerMessageInsteadOfScanningAllJobs(t *testing.T) {
+	hinted := regexp.QuoteMeta("NOT EXISTS (\n\t\t\tSELECT /*+ NO_SEMIJOIN() */ 1")
+	for name, cursor := range map[string]*data.Cursor{
+		"FirstPage":  nil,
+		"CursorPage": {ID: "d9s70oon62os73f0k3dg", Timestamp: time.Now()},
+	} {
+		cursor := cursor
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			db, sqlMock, _ := sqlmock.New()
+			msgRepo := NewMessageRepository(db, NewChannelRepository(testDB), NewProducerRepository(testDB))
+			sqlMock.ExpectQuery(hinted).WillReturnError(errors.New("stop"))
+			_, _, err := msgRepo.GetPrunableMessages(context.Background(), time.Now(), cursor, 1000)
+			assert.NotNil(t, err)
+			assert.Nil(t, sqlMock.ExpectationsWereMet())
+		})
+	}
+}
+
 func TestGetPrunableMessages_ExcludesParked(t *testing.T) {
 	msgRepo := getMessageRepository()
 	djRepo := getDeliverJobRepository()
