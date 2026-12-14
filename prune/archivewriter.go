@@ -16,16 +16,7 @@ import (
 
 // Bucket defines the interface for cloud storage operations.
 type Bucket interface {
-	NewReader(ctx context.Context, key string, opts *blob.ReaderOptions) (Reader, error)
 	NewWriter(ctx context.Context, key string, opts *blob.WriterOptions) (Writer, error)
-	Copy(ctx context.Context, dstKey, srcKey string, opts *blob.CopyOptions) error
-	Exists(ctx context.Context, key string) (bool, error)
-}
-
-// Reader defines the interface for reading from cloud storage objects.
-type Reader interface {
-	io.ReadCloser
-	Size() int64
 }
 
 // Writer defines the interface for writing to cloud storage objects.
@@ -36,11 +27,6 @@ type Writer interface {
 // blobBucket implements the Bucket interface using "gocloud.dev/blob".
 type blobBucket struct {
 	*blob.Bucket
-}
-
-// NewReader creates a new Reader for the given object key.
-func (b *blobBucket) NewReader(ctx context.Context, key string, opts *blob.ReaderOptions) (Reader, error) {
-	return b.Bucket.NewReader(ctx, key, opts)
 }
 
 // NewWriter creates a new Writer for the given object key.
