@@ -40,9 +40,10 @@ type ContextKey string
 const (
 	messageSelectRowCommonQuery            = "SELECT id, messageId, producerId, channelId, payload, contentType, priority, status, receivedAt, outboxedAt, headers, createdAt, updatedAt FROM message WHERE"
 	txContextKey                ContextKey = "tx"
-	// NO_SEMIJOIN keeps MySQL from running the job NOT EXISTS as an antijoin that materializes every
-	// non-delivered job from a full scan of `job`; with it, each candidate's jobs are checked through
-	// jobs_by_message. sqlite treats the hint as a comment.
+	// NO_SEMIJOIN keeps MySQL from running each NOT EXISTS as an antijoin that full-scans and materializes
+	// `job` / `job_parking`; with it, each candidate is probed through jobs_by_message and the job_parking
+	// UNIQUE (messageId, consumerId) index, so the cost depends on the page, not the table size. sqlite
+	// treats the hints as comments.
 	pruneMessageQuery string = `SELECT
 		m.id, m.messageId, m.producerId, m.channelId, m.payload, m.contentType, m.priority, m.status, m.receivedAt, m.outboxedAt, m.headers, m.createdAt, m.updatedAt
 		FROM message m
@@ -52,7 +53,7 @@ const (
 			WHERE j.messageId = m.id AND j.status <> ?
 			LIMIT 1
 		) AND NOT EXISTS (
-			SELECT 1
+			SELECT /*+ NO_SEMIJOIN() */ 1
 			FROM job_parking p
 			WHERE p.messageId = m.id
 		)`

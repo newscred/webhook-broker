@@ -769,7 +769,8 @@ func containsMessage(messages []*data.Message, msg *data.Message) bool {
 // A message whose only undelivered job is parked must never be a prune candidate: pruning it would lose the
 // message for the paused consumer
 func TestPruneScanChecksJobsPerMessageInsteadOfScanningAllJobs(t *testing.T) {
-	hinted := regexp.QuoteMeta("NOT EXISTS (\n\t\t\tSELECT /*+ NO_SEMIJOIN() */ 1")
+	hinted := regexp.QuoteMeta("NOT EXISTS (\n\t\t\tSELECT /*+ NO_SEMIJOIN() */ 1\n\t\t\tFROM job j") +
+		".*" + regexp.QuoteMeta("NOT EXISTS (\n\t\t\tSELECT /*+ NO_SEMIJOIN() */ 1\n\t\t\tFROM job_parking p")
 	for name, cursor := range map[string]*data.Cursor{
 		"FirstPage":  nil,
 		"CursorPage": {ID: "d9s70oon62os73f0k3dg", Timestamp: time.Now()},
