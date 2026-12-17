@@ -19,8 +19,13 @@ spec:
           annotations:
             {{- toYaml . | nindent 12 }}
           {{- end }}
+          # Must not match the broker Service selector (name + instance): prune pods do not serve
+          # HTTP, so as Service endpoints they refuse a share of broker traffic. Keep the name label,
+          # which the EKS SecurityGroupPolicy selects on for database access.
           labels:
-            {{- include "webhook-broker-chart.selectorLabels" . | nindent 12 }}
+            app.kubernetes.io/name: {{ include "webhook-broker-chart.name" . }}
+            app.kubernetes.io/instance: {{ .Release.Name }}-prune
+            app.kubernetes.io/component: prune
         spec:
           {{- with .Values.imagePullSecrets }}
           imagePullSecrets:
